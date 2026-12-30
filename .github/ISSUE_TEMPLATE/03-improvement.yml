@@ -1,0 +1,37 @@
+name: Technical improvement
+description: Improve existing behavior or maintainability.
+labels: ["type: improvement"]
+body:
+  - type: markdown
+    attributes:
+      value: "Use [private reporting](https://github.com/Nutteri/sftp-access-manager/security/advisories/new) for potential vulnerabilities. Omit credentials, keys, customer data and sensitive logs."
+  - type: textarea
+    id: current-implementation
+    attributes:
+      label: Current implementation
+    validations:
+      required: true
+  - type: textarea
+    id: limitation
+    attributes:
+      label: Limitation
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-change
+    attributes:
+      label: Proposed change
+    validations:
+      required: false
+  - type: textarea
+    id: compatibility-considerations
+    attributes:
+      label: Compatibility considerations
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: false

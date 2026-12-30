@@ -1,0 +1,43 @@
+name: Bug report
+description: Report unexpected behavior in a supported setup.
+labels: ["type: bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Use [private reporting](https://github.com/Nutteri/sftp-access-manager/security/advisories/new) for potential vulnerabilities. Omit credentials, keys, customer data and sensitive logs."
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+    validations:
+      required: true
+  - type: textarea
+    id: affected-version-and-environment
+    attributes:
+      label: Affected version and environment
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: false
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: false
