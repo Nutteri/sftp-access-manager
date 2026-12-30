@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sftp-access-manager"
+version = "0.2.0rc11"
+description = "Policy-driven SFTP access management platform for Rocky/RHEL Linux systems."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.12"
+dependencies = [
+    "alembic",
+    "cryptography>=44",
+    "bcrypt>=4",
+    "fastapi>=0.121.0",
+    "psycopg[binary]",
+    "pydantic",
+    "pydantic-settings",
+    "sqlalchemy",
+    "uvicorn",
+]
+
+[project.scripts]
+sftp-access-manager-admin = "sftp_access_manager.cli:main"
+
+[project.optional-dependencies]
+test = [
+    "httpx",
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

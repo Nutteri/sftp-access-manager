@@ -1,0 +1,36 @@
+[Unit]
+Description=SFTP Manager API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=sftpm-api
+Group=sftpm-api
+WorkingDirectory=/opt/sftp-manager
+Environment=LC_ALL=C
+Environment=PATH=/usr/sbin:/usr/bin
+LoadCredential=profile.json:/etc/sftp-manager/api/profile.json
+LoadCredential=database-password:/etc/sftp-manager/api/database-password
+LoadCredential=portal-key:/etc/sftp-manager/api/portal-key
+ExecStart=/opt/sftp-manager/venv/bin/python -IB -m uvicorn sftp_access_manager.runtime.api:application --factory --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

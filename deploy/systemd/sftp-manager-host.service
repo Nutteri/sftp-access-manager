@@ -1,0 +1,28 @@
+[Unit]
+Description=SFTP Manager privileged account and public key helper
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/sftp-manager
+Environment=LC_ALL=C
+Environment=PATH=/usr/sbin:/usr/bin
+LoadCredential=profile.json:/etc/sftp-manager/host/profile.json
+LoadCredential=database-password:/etc/sftp-manager/host/database-password
+ExecStart=/opt/sftp-manager/venv/bin/python -IB -m sftp_access_manager.runtime.host_agent
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/etc /var/lib/sftp-manager/keys
+ReadOnlyPaths=/etc/ssh /etc/sftp-manager /etc/systemd
+InaccessiblePaths=-/etc/sftp-manager/api
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=yes
+LockPersonality=yes

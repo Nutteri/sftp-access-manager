@@ -1,0 +1,38 @@
+[Unit]
+Description=SFTP Manager approved action worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=sftpm-worker
+Group=sftpm-worker
+WorkingDirectory=/opt/sftp-manager
+Environment=LC_ALL=C
+Environment=PATH=/usr/sbin:/usr/bin
+LoadCredential=profile.json:/etc/sftp-manager/worker/profile.json
+LoadCredential=database-password:/etc/sftp-manager/worker/database-password
+ExecStartPre=/opt/sftp-manager/venv/bin/python -IB -m sftp_access_manager.runtime.worker
+ExecStart=/opt/sftp-manager/venv/bin/python -IB -m sftp_access_manager.runtime.worker --serve
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=180
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

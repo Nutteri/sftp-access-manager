@@ -1,0 +1,11 @@
+.key-fingerprint, .key-identities { min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.key-fingerprint { display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; padding-block:4px; }
+.key-fingerprint code, .key-technical code { white-space:normal; overflow-wrap:anywhere; word-break:break-word; user-select:all; min-width:0; }
+.key-fingerprint button, .portal .key-fingerprint button { cursor:pointer; padding:3px 6px; border:1px solid #bcced5; border-radius:5px; background:white; color:#145663; font-size:.8rem; }
+.key-technical { min-width:0; overflow-wrap:anywhere; margin-block:8px; }
+.key-technical summary { cursor:pointer; font-weight:600; }
+.detail-grid > div, .detail-grid dd, .detail-section, .placeholder-card { min-width:0; overflow-wrap:anywhere; }
+.detail-grid dd { white-space:normal; }
+.key-identities { margin-block:4px; }
+.key-warning { background:#fff5e3; color:#75370d; padding:14px; border-left:4px solid #cf7514; border-radius:6px; overflow-wrap:anywhere; }
+.key-warning a { color:inherit; font-weight:600; }

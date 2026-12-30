@@ -1,0 +1,7 @@
+{
+  "database_host": "db.example.test",
+  "managed_root": "/srv/sftp/customer-a",
+  "managed_host": true,
+  "real_execution_enabled": false,
+  "capabilities": ["user_create", "authorized_keys_sync", "authorized_keys_remove"]
+}

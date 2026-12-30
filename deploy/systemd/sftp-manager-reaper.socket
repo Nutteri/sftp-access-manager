@@ -1,0 +1,12 @@
+[Unit]
+Description=SFTP Manager local session termination
+
+[Socket]
+ListenStream=/run/sftp-manager-reaper.sock
+Accept=yes
+SocketMode=0600
+RemoveOnStop=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

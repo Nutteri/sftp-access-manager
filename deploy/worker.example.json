@@ -1,0 +1,9 @@
+{
+  "database_host": "db.example.test",
+  "managed_root": "/srv/sftp/customer-a",
+  "managed_host": true,
+  "poll_seconds": 5,
+  "claim_timeout_seconds": 120,
+  "real_execution_enabled": false,
+  "capabilities": []
+}

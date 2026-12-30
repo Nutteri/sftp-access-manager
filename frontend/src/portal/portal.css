@@ -1,0 +1,62 @@
+.portal { min-height:100vh; color:#183448; background:#f3f7f8; line-height:1.55; }
+.portal header { background:#143748; color:white; }
+.portal header>div,.portal main { width:min(940px,94%); margin:auto; padding:20px 0; }
+.portal header>div,.portal-heading,.portal-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.portal header strong { margin-right:auto; font-size:1.15rem; }
+.portal-heading { justify-content:space-between; }
+.portal h1,.portal h2 { margin:0; letter-spacing:-.03em; overflow-wrap:anywhere; }
+.portal h1 { font-size:clamp(1.7rem,5vw,2.4rem); }
+.portal h2 { font-size:1.3rem; }
+.portal .eyebrow { color:#09665f; }
+.portal main { padding-block:34px; }
+.portal button { cursor:pointer; padding:8px 15px; background:white; border:1px solid #b8cbd1; border-radius:7px; color:#173746; font-weight:600; }
+.portal button:hover { background:#ecf6f7; }
+.portal header button { background:transparent; color:white; border-color:#70919e; }
+.portal header button:hover { background:#275368; }
+.portal button.portal-primary { color:white; background:#04685e; border-color:#04685e; }
+.portal button:disabled { opacity:.55; cursor:wait; }
+.portal-card { border:1px solid #d5e0e3; background:white; padding:clamp(16px,4vw,28px); border-radius:12px; margin:18px 0; }
+.portal-state { font-size:.86rem; background:#edf2f6; border-radius:20px; padding:4px 12px; }
+.portal-state.imported,.portal-state.ready,.portal-state.downloaded { color:#065d47; background:#dcf6e8; }
+.portal [role=alert],.portal-state.failed { color:#952e2d; }
+.portal dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px; padding-block:18px; border-block:1px solid #e3eaed; }
+.portal dt,.portal time { color:#526775; font-size:.88rem; }
+.portal dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
+.portal code { overflow-wrap:anywhere; background:#eff5f7; padding:4px; }
+.portal form { max-width:540px; }
+.portal label,.portal input { display:block; width:100%; }
+.portal input { padding:9px; border-radius:6px; border:1px solid #aebfc6; margin:4px 0 12px; }
+.portal-actions { margin-top:18px; }
+.portal-event { display:flex; flex-wrap:wrap; gap:8px 18px; border-top:1px solid #e3eaed; padding:12px 0; }
+.portal-event code { flex-basis:100%; }
+.portal-event time { margin-left:auto; }
+
+.portal { overflow-wrap:anywhere; }
+.portal summary { cursor:pointer; font-weight:650; color:#145663; padding-block:6px; }
+.portal h3 { margin:0 0 6px; font-size:1.04rem; }
+.portal .folders, .portal article > details { border-top:1px solid #d5e0e3; margin-top:20px; padding-top:14px; }
+.portal .folders div { padding:8px 0; }
+.portal .folders small { color:#526775; }
+.portal article > details.connection { margin-top:0; border:0; padding:0; }
+.portal .connection h3 { margin-top:18px; }
+.portal .connection[open] { padding-bottom:12px; }
+.portal .key-actions { background:#edf8f5; border-left:4px solid #04685e; padding:16px; margin-top:14px; border-radius:8px; }
+.portal .key-actions > p { margin:0; }
+.portal .key-actions .portal-actions, .portal .key-actions > p + p, .portal .key-actions > [role] { margin-top:12px; }
+.portal .command { display:block; padding:10px; margin:8px 0; background:white; user-select:all; }
+.portal input { box-sizing:border-box; }
+.portal textarea { display:block; box-sizing:border-box; width:100%; padding:9px; border:1px solid #aebfc6; border-radius:6px; margin:4px 0 12px; resize:vertical; }
+.portal textarea:user-invalid { border-color:#b33434; }
+.portal input:user-invalid { border-color:#b33434; }
+.portal dd { color:#405665; }
+.portal article code { white-space:normal; }
+@media(max-width:520px) {
+  .portal header strong { flex-basis:100%; }
+  .portal main { padding-block:18px; }
+  .portal dl { grid-template-columns:1fr 1fr; }
+}
+
+.key-help { width:min(92vw,640px); max-height:85vh; margin:auto; padding:22px; border:0; border-radius:14px; color:#183448; overflow-wrap:anywhere; }
+.key-help::backdrop { background:#14374888; }
+.key-help details { padding:12px 0; border-top:1px solid #d6e2e8; }
+.key-help pre { white-space:pre-wrap; padding:12px; background:#edf3f6; font-size:.85rem; }

@@ -1,0 +1,9 @@
+{
+  "database_host": "db.example.test",
+  "database_admin": "deployment_admin",
+  "management_host": "manager.example.test",
+  "management_ipv4_cidrs": [],
+  "portal_host": "sftp.example.test",
+  "roots": ["/srv/sftp/customer-a"],
+  "worker_root": "/srv/sftp/customer-a"
+}

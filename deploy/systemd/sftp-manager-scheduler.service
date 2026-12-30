@@ -1,0 +1,31 @@
+[Unit]
+Description=SFTP scheduled expiry and reconciliation review
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sftpm-scheduler
+Group=sftpm-scheduler
+WorkingDirectory=/opt/sftp-manager
+Environment=PATH=/usr/sbin:/usr/bin
+Environment=LC_ALL=C
+LoadCredential=profile.json:/etc/sftp-manager/scheduler/profile.json
+LoadCredential=database-password:/etc/sftp-manager/scheduler/database-password
+ExecStart=/opt/sftp-manager/venv/bin/python -IB -m sftp_access_manager.runtime.scheduler
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0

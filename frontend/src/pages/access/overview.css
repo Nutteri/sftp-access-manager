@@ -1,0 +1,35 @@
+.access-overview { overflow-wrap: anywhere; min-width: 0; gap: 14px; }
+.access-overview :is(p,h4) { margin: 0; }
+.access-overview .summary-panel { min-width: 0; }
+.access-search { grid-template-columns: minmax(0, 1fr) minmax(170px, .48fr) auto; align-items: end; gap: 12px; }
+.access-search label { display: grid; min-width: 0; gap: 6px; font-size: .9rem; font-weight: 600; }
+.access-search :is(input,select) { width: 100%; min-width: 0; border: 1px solid #acbac8; background: white; border-radius: 6px; padding: 9px; font: inherit; font-weight: 400; }
+.access-line,.access-work { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.access-line > :last-child:not(:first-child) { margin-left: auto; }
+.access-person { padding: 0; display: block; }
+.access-person > summary { padding: 16px 18px; color: #173854; }
+.access-person > summary > * { margin-right: 14px; }
+.access-person > summary .muted { font-weight: 400; font-size: .9rem; }
+.access-person[open] > summary { background: #edf4fa; border-radius: 8px 8px 0 0; }
+.access-person > :is(.access-line,p) { padding: 14px 18px; font-size: .9rem; }
+.account-access { border-top: 1px solid #dce5ed; display: grid; gap: 14px; padding: 18px; }
+.account-access > .access-line { justify-content: flex-start; }
+.account-access > .access-line > :last-child { margin-left: 0; }
+.shared-account { font-size: .85rem; color: #825308; }
+.access-work { color: #3b5064; font-size: .92rem; }
+.removal-alert { background: #fff3da; color: #78440a; border-radius: 6px; padding: 10px; }
+.account-access summary { color: #275776; font-weight: 550; }
+.account-access details[open] > :not(summary) { display: block; margin-top: 9px; }
+.access-path { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.2fr); gap: 8px; border-top: 1px solid #e3eaf1; padding: 12px 0; }
+.account-access h4 { padding-bottom: 10px; }
+.access-path:last-child { padding-bottom: 0; }
+.access-path p { font-size: .88rem; }
+@media (max-width: 870px) {
+  .access-search,.access-path { grid-template-columns:minmax(0,1fr); }
+  .access-person > summary .muted { display:block; margin-top: 6px; }
+  .account-access { grid-template-columns:minmax(0,1fr); }
+}
+
+.access-overview a:not(.primary-button) { color: #155578; text-underline-offset: 3px; }
+.access-overview a:not(.primary-button):hover { color: #0c3851; }
+.access-person > summary > strong { font-size: 1.05rem; }

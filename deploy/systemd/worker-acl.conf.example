@@ -1,0 +1,8 @@
+# Optional /etc/systemd/system/sftp-manager-worker.service.d/acl.conf
+# Replace both paths with exactly the registered root in the worker profile.
+[Service]
+Environment=SFTPM_WRITABLE_ROOT=/srv/sftp/customer-a
+ReadWritePaths=/srv/sftp/customer-a
+CapabilityBoundingSet=CAP_FOWNER
+AmbientCapabilities=CAP_FOWNER
+InaccessiblePaths=-/etc/sftp-manager/api -/etc/sftp-manager/private.pem

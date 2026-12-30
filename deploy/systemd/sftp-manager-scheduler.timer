@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule SFTP expiry and drift review
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+RandomizedDelaySec=15s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

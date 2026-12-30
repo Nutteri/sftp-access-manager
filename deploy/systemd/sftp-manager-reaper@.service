@@ -1,0 +1,35 @@
+[Unit]
+Description=SFTP Manager confined session termination
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+SELinuxContext=system_u:system_r:sftpm_reaper_t:s0
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+LoadCredential=profile.json:/etc/sftp-manager/site.json
+ExecStart=/opt/sftp-manager/venv/bin/python -IB -m sftp_access_manager.runtime.session_reaper
+TimeoutStartSec=20
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_KILL CAP_SYS_PTRACE
+AmbientCapabilities=
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+# Local-only helper. Keep OpenSSL startup probes outside the host certificate hierarchy.
+BindReadOnlyPaths=/opt/sftp-manager/release/deploy/selinux/empty:/etc/pki
+InaccessiblePaths=/etc/sftp-manager /etc/ssh /var/lib/sftp-manager/keys
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+SystemCallFilter=~@network-io @debug process_vm_readv process_vm_writev pidfd_getfd kill tkill tgkill
+SystemCallErrorNumber=EPERM
+LockPersonality=yes
+LimitCORE=0

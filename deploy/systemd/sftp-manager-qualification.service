@@ -1,0 +1,30 @@
+[Unit]
+StartLimitIntervalSec=10
+StartLimitBurst=20
+Description=Qualify dedicated SFTP account systemd managers
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=LC_ALL=C
+Environment=PATH=/usr/sbin:/usr/bin
+ExecStart=/opt/sftp-manager/venv/bin/python -IB -m sftp_access_manager.runtime.manager_agent
+UMask=0077
+TimeoutStartSec=22
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/etc/sftp-manager
+InaccessiblePaths=/etc/sftp-manager/api /etc/sftp-manager/worker /etc/sftp-manager/scheduler /etc/sftp-manager/host /etc/ssh

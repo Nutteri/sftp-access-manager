@@ -1,0 +1,7 @@
+{
+  "database_host": "db.example.test",
+  "managed_root": "/srv/sftp/customer-a",
+  "process_expiry": false,
+  "queue_repairs": false,
+  "max_actions": 100
+}

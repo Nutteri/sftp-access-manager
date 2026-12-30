@@ -1,0 +1,6 @@
+{
+  "database_host": "db.example.test",
+  "public_origin": "https://manager.example.test",
+  "host_fingerprints": [],
+  "portal_host": "sftp.example.test"
+}

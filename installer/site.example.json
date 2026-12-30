@@ -1,0 +1,9 @@
+{
+  "management_host": "manager.example.test",
+  "portal_host": "sftp.example.test",
+  "management_ipv4_cidrs": [],
+  "database_name": "sftp_access_manager",
+  "roots": ["/srv/sftp/customer-a", "/srv/sftp/customer-b"],
+  "https": "existing",
+  "database_tls": "generate"
+}
