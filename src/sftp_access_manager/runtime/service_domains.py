@@ -13,10 +13,10 @@ from sftp_access_manager.runtime.profiles import WorkerProfile
 from sftp_access_manager.runtime.scheduler import Schedule
 from sftp_access_manager.runtime.session_topology import COMMANDS as TOPOLOGY_COMMANDS, verify_topology
 
-ACTIVE_SHA256 = "334c956398995531bd316cea7d7ec24f6c86069c0cde0300a0528ef4e118c8f4"
+ACTIVE_SHA256 = "38e80d90dc89d96e738d62d7a8905421f60a8150b9586b98965b984a0ce9a10a"
 REAPER_SHA256 = "c778abe7aa268f52c4b8c2b7337273e7effedf845c0763dd32b1fb07b9007906"
 
-SHA256 = "3f4fcf5bc86351ab1d036a9d3318d3ca907de9a4cece594cb99a3b3eda22bb4c"
+SHA256 = "34203a76e006998b42d3563837c81524325799ee4a7ed06fec324a6456a4256c"
 
 
 def verify_unit(executor: CommandExecutor, role: str, profile: str = "inventory", *, instance: str = "") -> None:

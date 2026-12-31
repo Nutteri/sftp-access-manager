@@ -155,11 +155,8 @@ def retire(db: Session, grant: Entitlement, item: PortalCredential, event: str, 
     db.flush()
 
 
-def validate_import(db: Session, grant: Entitlement, value: str) -> PublicKey:
-    from hashlib import sha256
-    from base64 import b64decode
-    from sftp_access_manager.database.models.ssh_key import KeyReservation
-
+def validate_import(db: Session, grant: Entitlement, value: str) -> tuple[PublicKey, tuple[str | int | None, ...]]:
+    """Preview public material only. Never disclose another user's reservation."""
     member = locked_membership(db, grant.principal_id)
     if not grant.effective or not grant.target or member.provisioning_policy not in {"import", "choice"}:
         raise AccessConflict("Public key import unavailable")
@@ -167,22 +164,47 @@ def validate_import(db: Session, grant: Entitlement, value: str) -> PublicKey:
         parsed = parse_public_key(value)
     except ValueError:
         raise AccessConflict(REJECTION) from None
-    digest = sha256(b64decode(parsed.public.split()[1])).digest()
-    if db.get(KeyReservation, digest):
-        raise AccessConflict(REJECTION)
-    return parsed
+    old = latest(db, grant)
+    return parsed, (grant.root_id, grant.principal_id, grant.id, grant.target_id, member.policy_revision,
+                    old.key_id if old else None, int(bool(old and old.revoked_at)), parsed.fingerprint)
+
+
+def require_capacity(db: Session, grant: Entitlement) -> None:
+    """Called under the portal entitlement lock, before any mutation or key generation."""
+    entries = select(PortalCredential).join(InboundAuthorizedKey).where(
+        InboundAuthorizedKey.entitlement_id == grant.id)
+    if db.scalar(entries.where(PortalCredential.issued_at > now() - timedelta(minutes=1)).offset(1).limit(1)):
+        raise AccessConflict("Two keys requested in the last minute. Wait a minute before retrying.")
+    pending = exists().where(JobAction.job_id == PortalCredential.job_id,
+                             JobAction.apply_status.in_(("pending", "approved", "applying")),
+                             ~JobAction.lifecycle_closed)
+    removed = exists().where(JobAction.job_id == PortalCredential.removal_job_id,
+                             JobAction.apply_status == "applied", JobAction.applied_at.is_not(None))
+    if db.scalar(entries.where(pending | (PortalCredential.removal_job_id.is_not(None) & ~removed)).limit(1)):
+        raise AccessConflict("Key installation or removal is outstanding. Check its status before retrying.")
 
 
 def issue(db: Session, grant: Entitlement, settings: Settings,
-          previous: str | None, *, public_key: str | None = None) -> PortalCredential:
+          previous: str | None, *, public_key: str | None = None, session_digest: str = "",
+          challenge: str = "", signature: str = "") -> PortalCredential:
     if not settings.portal_host:
         raise KeyStorageError("Portal host unavailable")
-    imported = validate_import(db, grant, public_key) if public_key is not None else None
+    imported = None
+    if public_key is not None:
+        from sftp_access_manager.identity.key_proof import verify
+        imported, context = validate_import(db, grant, public_key)
+        if not session_digest:
+            raise AccessConflict(REJECTION)
+        try:
+            verify(imported, session_digest, context, challenge, signature)
+        except ValueError:
+            raise AccessConflict(REJECTION) from None
     if not imported and locked_membership(db, grant.principal_id).provisioning_policy not in {"generate", "choice"}:
         raise AccessConflict("Key generation unavailable")
     old = latest(db, grant)
     if not grant.effective or not grant.target:
         raise AccessConflict("Target access unavailable")
+    require_capacity(db, grant)
     if old and not old.revoked_at:
         if previous != old.key_id:
             raise AccessConflict("Refresh and confirm rotation of the current credential")

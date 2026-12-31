@@ -16,9 +16,9 @@ Record site, operator, date, release digest, guide edition and evidence location
 
 ## Grant and review access
 
-1. Select the intended customer root. Under **Changes → Access requests**, create or select the end user, target account, folder, role and minimum grant. Choose generated keys, imported keys or user choice separately from automatic or reviewed enrollment.
+1. Select the intended customer root. Under **Changes → Access requests**, create or select the end user, target account, folder, role and minimum grant. Assign each target to a single end user. Choose generated keys, imported keys or user choice separately from automatic or reviewed enrollment.
 2. Review ownership, affected paths and existing access. Submit the request. Where required, another authorized administrator reviews it under **Approvals**. Follow **Jobs & workflows** through completion.
-3. The end user signs in at `/portal`, selects a target and imports a public key or collects a generated private key once. Never submit a private key. Store downloads privately and follow **Key permission help**. Verify the SSH host key through a trusted channel before connecting.
+3. The end user signs in at `/portal`, selects a target and proves control of an imported public key by signing the portal challenge locally or collects a generated private key once. Never submit a private key. Store downloads privately and follow **Key permission help**. Verify the SSH host key through a trusted channel before connecting.
 4. Confirm access in **Access overview** and verify a native transfer. To retire an account, disable it first, verify the block and separately review deletion. Preserve customer files.
 
 ## Routine checks

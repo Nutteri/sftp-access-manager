@@ -474,6 +474,8 @@ class SshKeyManagementService:
         key = self.get_inbound_authorized_key(user_id=user_id, key_id=key_id)
         if key.entitlement_id:
             raise SshKeyNotFoundError("Individual keys are managed through their entitlement")
+        if enabled and self.repositories.inbound_authorized_keys.session.info.get("root_id"):
+            raise SshKeyNotFoundError("Enroll keys through the assigned end user")
         return self.repositories.inbound_authorized_keys.update(key, enabled=enabled)
 
     def create_service_account_identity_key(

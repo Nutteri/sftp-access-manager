@@ -16,6 +16,17 @@ def individual_key_refusal(db: Session, action: PlannedAction, job_id: str | Non
     keys = list(db.scalars(select(InboundAuthorizedKey).where(
         InboundAuthorizedKey.user_id == target.id).order_by(InboundAuthorizedKey.id)
         .with_for_update().execution_options(populate_existing=True)))
+    if db.info.get("root_id"):
+        from sftp_access_manager.database.models import Entitlement
+        owner = db.scalar(select(Entitlement.id).where(
+            Entitlement.target_id == target.id, Entitlement.deleted_at.is_(None)))
+        if action.kind == ActionKind.SYNC_AUTHORIZED_KEYS and any(
+                k.enabled and (not owner or k.entitlement_id != owner) for k in keys):
+            return "Credential lacks the dedicated assignment"
+        if action.kind == ActionKind.REMOVE_AUTHORIZED_KEY and owner and any(
+                k.entitlement_id != owner and identity(k.public_key) == identity(action.parameters["public_key"])
+                for k in keys):
+            return "Removal predates the current assignment"
     job = db.get(Job, job_id) if job_id else None
     if policy_removed and (not job or job.payload.get("operation") != "portal_key"
                            or job.payload.get("personal_removal") not in ("revocation", "rotation")

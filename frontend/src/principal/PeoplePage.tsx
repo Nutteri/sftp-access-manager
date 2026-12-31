@@ -15,7 +15,8 @@ type Grant = {
   id: string; target_id: string | null; target_name: string; effective: boolean;
   disabled: boolean; expires_at: string | null; expired: boolean; removal_job_id: string | null;
 };
-export type Person = { provisioning_policy?: import("../components/KeyProvisioning").Method; policy_revision: number; enrollment_policy: string; id: string; username: string; is_active: boolean; entitlements: Grant[] };
+import {LoginProtection, type Protection} from "./LoginProtection";
+export type Person = Protection & { provisioning_policy?: import("../components/KeyProvisioning").Method; policy_revision: number; enrollment_policy: string; id: string; username: string; is_active: boolean; entitlements: Grant[] };
 
 
 export function PeoplePage(): ReactElement {
@@ -36,11 +37,11 @@ export function PeoplePage(): ReactElement {
     ]}/>}
   </DesiredStatePageFrame>;
   const person = people.data.find(p=>p.id===personId);
-  return person ? <PersonDetails key={person.id} person={person} edit={role==="platform_admin" || role==="access_manager"}
+  return person ? <PersonDetails key={person.id} people={people.data} person={person} edit={role==="platform_admin" || role==="access_manager"}
     reset={role==="platform_admin"}/> : <p>End user unavailable. <Link to="/people">Return to end users</Link></p>;
 }
 
-function PersonDetails({person,edit,reset}:{person:Person;edit:boolean;reset:boolean}): ReactElement {
+function PersonDetails({people,person,edit,reset}:{people:Person[];person:Person;edit:boolean;reset:boolean}): ReactElement {
   const {apiClient: client} = usePrincipal();
   const cache = useQueryClient();
   const targets = useQuery({queryKey:["people-targets"], enabled:edit, queryFn:() => listUsers(client)});
@@ -70,7 +71,7 @@ function PersonDetails({person,edit,reset}:{person:Person;edit:boolean;reset:boo
   const password = <label><span>Temporary password</span><input name="password" type="password" autoComplete="new-password" minLength={15} maxLength={256} required/></label>;
   const url = path + "/" + person.id;
   const available = targets.data?.filter(t => t.enabled && !t.expired && !t.suspended &&
-    !person.entitlements.some(g => g.target_id === t.id)) ?? [];
+    !people.some(p => p.entitlements.some(g => g.target_id === t.id))) ?? [];
   return <DesiredStatePageFrame title={person.username} description="End user"
     actions={<StatusBadge active={person.is_active} activeText="Active" inactiveText="Disabled"/>}>
     <Link to="/people">← End users</Link>
@@ -99,6 +100,7 @@ function PersonDetails({person,edit,reset}:{person:Person;edit:boolean;reset:boo
     </article>
     {edit && <article className="summary-panel identity-form">
       <h3>Portal account</h3>
+      {reset&&<LoginProtection account={person} client={client} path={url} refresh={()=>cache.invalidateQueries()}/>}
       {reset && <details><summary>Reset password</summary><form onSubmit={e => save(e, url+"/reset")}>
         {password}<button disabled={busy}>Set temporary password</button>
       </form></details>}

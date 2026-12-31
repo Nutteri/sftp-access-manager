@@ -13,7 +13,7 @@ export function AccountStatus({ user }: { user: User }): ReactElement {
 }
 
 const actions = {
-  suspend: ["Suspend user", "Request suspension", "Once enforced, suspension blocks every key and disconnects every transfer on this account, including other users. For urgent cutoff, contact the host operator. Suspension does not authorize deletion."],
+  suspend: ["Suspend user", "Request suspension", "Once enforced, suspension blocks every key and disconnects every transfer on this account. For urgent cutoff, contact the host operator. Suspension does not authorize deletion."],
   enable: ["Re-enable user", "Request reactivation", "Restore access with the existing role and key assignments."],
   expiry: ["Change expiration", "Request expiration change", "The date is the first day without access. Clear it to remove expiration."],
   disable: ["Disable user", "Request disable", "Disable before deletion. Applying this change disconnects all SFTP sessions for the account."],

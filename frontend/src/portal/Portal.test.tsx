@@ -128,9 +128,10 @@ it("validates before enrollment and never offers pickup for an imported key", as
   let imported = false;
   const mock = vi.spyOn(globalThis,"fetch").mockImplementation(async (url,options) => {
     if (url === "/auth/session") return Response.json(profile);
-    if (String(url).endsWith("/validate")) return Response.json({algorithm:"Ed25519",fingerprint:"SHA256:preview"});
+    if (String(url).endsWith("/validate")) return Response.json({algorithm:"Ed25519",fingerprint:"SHA256:preview",challenge:"proof"});
     if (String(url).endsWith("/import")) {
-      expect(JSON.parse(String(options?.body))).toEqual({public_key:"ssh-ed25519 fixture",password:"confirm",previous:null});
+      expect(JSON.parse(String(options?.body))).toEqual({public_key:"ssh-ed25519 fixture",password:"confirm",previous:null,
+        challenge:"proof",signature:"-----BEGIN SSH SIGNATURE-----\nAQID\n-----END SSH SIGNATURE-----"});
       imported = true;
       return Response.json({});
     }
@@ -146,6 +147,12 @@ it("validates before enrollment and never offers pickup for an imported key", as
   fireEvent.change(field,{target:{value:"ssh-ed25519 fixture"}});
   fireEvent.click(screen.getByText("Validate key"));
   await screen.findByText("SHA256:preview");
+  expect(screen.getByText("Confirm and enroll")).toBeDisabled();
+  expect(screen.getByText("Download challenge")).toHaveAttribute("download","sftp-challenge.txt");
+  fireEvent.change(screen.getByLabelText(/Signed challenge/),{target:{files:[{
+    name:"test.sig",size:65,text:async()=>"-----BEGIN SSH SIGNATURE-----\nAQID\n-----END SSH SIGNATURE-----"
+  }]}});
+  await waitFor(()=>expect(screen.getByText("Confirm and enroll")).toBeEnabled());
   fireEvent.change(screen.getByLabelText(/Confirm your portal password/),{target:{value:"confirm"}});
   fireEvent.click(screen.getByText("Confirm and enroll"));
   await screen.findByText("Key imported");

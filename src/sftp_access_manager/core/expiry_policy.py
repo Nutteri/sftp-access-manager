@@ -11,7 +11,8 @@ from sftp_access_manager.database.models import (
 )
 from sftp_access_manager.identity.auth import now
 
-KINDS = (ActionKind.REMOVE_AUTHORIZED_KEY, ActionKind.REMOVE_ACL, ActionKind.REMOVE_DEFAULT_ACL)
+KINDS = (ActionKind.REMOVE_AUTHORIZED_KEY, ActionKind.REMOVE_ACL, ActionKind.REMOVE_DEFAULT_ACL,
+         ActionKind.TERMINATE_SFTP_SESSIONS, ActionKind.VERIFY_GRANT_ACCESS)
 
 
 def authorized(db: Session, record: JobAction, action: PlannedAction) -> bool:
@@ -20,7 +21,7 @@ def authorized(db: Session, record: JobAction, action: PlannedAction) -> bool:
     if (not root or not path or record.managed_root != path
             or record.approved or record.approved_by or record.approved_at or record.approval_reason
             or not record.approval_required or record.apply_status != "pending" or record.execution_attempts
-            or record.lifecycle_closed or not action.destructive or not action.requires_approval
+            or record.lifecycle_closed or (not action.destructive and action.kind != ActionKind.VERIFY_GRANT_ACCESS) or not action.requires_approval
             or action.kind not in KINDS):
         return False
     job = db.get(Job, record.job_id)
@@ -30,6 +31,14 @@ def authorized(db: Session, record: JobAction, action: PlannedAction) -> bool:
         return False
     if action.kind == ActionKind.REMOVE_AUTHORIZED_KEY:
         return expired_key(db, job, action)
+    if action.kind in (ActionKind.TERMINATE_SFTP_SESSIONS, ActionKind.VERIFY_GRANT_ACCESS):
+        from sftp_access_manager.core.grant_cutoff import require_step
+        from sftp_access_manager.core.review_authority import plan_digest
+        evidence = job.result.get("submission")
+        if (not isinstance(evidence, dict) or evidence.get("source") != "scheduler"
+                or evidence.get("plan") != plan_digest(db, job)):
+            return False
+        require_step(db, job, record, action)
     return expired_acl(db, job, action)
 
 

@@ -92,7 +92,7 @@ CLEAN = {
 }
 
 
-def populate(db: Session, root: str) -> dict[str, AuditEvent]:
+def populate(db: Session, root: str, *, fault: str = "") -> dict[str, AuditEvent]:
     bind_worker(db, root)
     rid = db.info["root_id"]
     db.add(WorkerSlot(root_id=rid, instance="test", heartbeat_at=NOW, state="idle"))
@@ -113,7 +113,7 @@ def populate(db: Session, root: str) -> dict[str, AuditEvent]:
     db.add(grant)
     db.flush()
 
-    def applied(kind: str, minutes: int, **payload: str) -> str:
+    def applied(kind: str, minutes: int, *, evidence_fault: str = "", **payload: str) -> str:
         job = Job(kind="reconcile", payload={"managed_root": root, **payload}, status="succeeded", dry_run=False)
         db.add(job)
         db.flush()
@@ -122,8 +122,12 @@ def populate(db: Session, root: str) -> dict[str, AuditEvent]:
             material = {"public_key": key.public_key, "fingerprint": key.fingerprint}
             parameters = {"target_user": user.username}
             parameters.update({"desired_keys": [material]} if kind == "sync_authorized_keys" else material)
+        # Seed inconsistent historical evidence before execution history becomes immutable.
+        if evidence_fault == "wrong_key" and kind == "remove_authorized_key":
+            parameters["fingerprint"] = "wrong"
+        approved = not (evidence_fault == "approval" and kind == "sync_authorized_keys")
         db.add(JobAction(job_id=job.id, action_index=0, action_kind=kind, canonical_action_kind=kind,
-                         approved=True, approved_by="portal-removal-policy" if minutes == 1 else "reviewer",
+                         approved=approved, approved_by="portal-removal-policy" if minutes == 1 else "reviewer",
                          applied_at=NOW - timedelta(minutes=minutes), apply_status="applied", execution_attempts=1,
                          action={"parameters": parameters}, planned_action_hash="example"))
         return job.id
@@ -134,8 +138,9 @@ def populate(db: Session, root: str) -> dict[str, AuditEvent]:
         db.add(key)
         db.flush()
         data = dict(operation="portal_key", key_id=key.id, user_id=user.id, entitlement_id=grant.id)
-        install = applied("sync_authorized_keys", 5, **data)
-        remove = applied("remove_authorized_key", 1, personal_removal="revocation", **data)
+        evidence_fault = fault if origin == "generated" else ""
+        install = applied("sync_authorized_keys", 5, evidence_fault=evidence_fault, **data)
+        remove = applied("remove_authorized_key", 1, evidence_fault=evidence_fault, personal_removal="revocation", **data)
         db.add(PortalCredential(origin=origin, key_id=key.id, root_id=rid, job_id=install, removal_job_id=remove,
                                 host="test", port=22, issued_at=NOW - timedelta(minutes=6),
                                 downloaded_at=NOW - timedelta(minutes=4) if origin == "generated" else None,
@@ -196,17 +201,12 @@ def test_two_roots(factory: sessionmaker[Session]) -> None:
 ])
 def test_incomplete(factory: sessionmaker[Session], fault: str, reason: str) -> None:
     with factory.begin() as db:
-        events = populate(db, ROOT)
+        events = populate(db, ROOT, fault=fault)
         if fault in {"generated", "imported"}:
             row = db.scalars(select(PortalCredential).where(PortalCredential.origin == fault)).one()
             row.downloaded_at = NOW if fault == "imported" else None
         elif fault == "inactive":
             db.scalars(select(User)).one().enabled = False
-        elif fault == "wrong_key":
-            action = db.scalars(select(JobAction).where(JobAction.action_kind == "remove_authorized_key")).first()
-            action.action = {"parameters": {**action.action["parameters"], "fingerprint": "wrong"}}
-        elif fault == "approval":
-            db.scalars(select(JobAction).where(JobAction.action_kind == "sync_authorized_keys")).first().approved = False
         elif fault == "queue":
             db.add(Job(kind="reconcile", dry_run=False, payload={"managed_root": ROOT}))
         elif fault == "dirty":
@@ -216,7 +216,7 @@ def test_incomplete(factory: sessionmaker[Session], fault: str, reason: str) -> 
         elif fault == "unrelated":
             row = db.scalars(select(PortalCredential)).first()
             row.removal_job_id = row.job_id
-        else:
+        elif fault == "empty_scan":
             db.scalars(select(AuditEvent).where(AuditEvent.action == "finding.opened")).one().actor = "admin"
         db.flush()
         with pytest.raises(ValueError, match=reason):

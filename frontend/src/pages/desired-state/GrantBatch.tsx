@@ -55,9 +55,9 @@ export function GrantBatch({ grants, clear, complete }: {
       </div>
       {scheduled && existing && <p role="alert">Cancel existing schedules before choosing a new deadline.</p>}
       {scheduled && deadline && <p>{date.toUTCString()} · Forecast based on current membership and ACLs.
-        Linux changes still require approval after expiry.</p>}
+        Exact removals can run automatically under the expiry policy. Downgrades require review.</p>}
       {scheduled && invalid && !existing && <p>Choose a future date and time.</p>}
-      <p>Open files may remain usable after enforcement. For urgent cutoff, contain each affected target account first. This interrupts every user sharing it.</p>
+      <p>Accounts losing access or write rights will disconnect from all folders. Equivalent access through another role preserves sessions. Until verification completes, open files may still be usable.</p>
       {preview.data?.pairs.map(pair => (
         <article className="placeholder-card" key={pair.grant_ids[0]}>
           <strong>{pair.role} · {pair.path}</strong>

@@ -145,6 +145,8 @@ POST /auth/login verifies credentials.
 - POST /identity/administrators requires superuser.
 - PUT /identity/administrators/{identifier}/roots requires superuser.
 - POST /identity/administrators/{identifier}/reset requires superuser.
+- POST /identity/administrators/{identifier}/reset-restrictions requires superuser and a reason.
+- GET /identity/login-evidence requires superuser. Only aggregate counts and timestamps are returned.
 
 ## Human lifecycle
 
@@ -154,6 +156,7 @@ POST /identity/administrators/{identifier}/lifecycle/{action} requires the super
 - POST /identity/end-users/{identifier}/enrollment-policy requires `human.update`
 - PATCH /identity/end-users/{identifier} requires `human.update` for display name changes
 - POST /identity/end-users/{identifier}/lifecycle/{action} requires `human.lifecycle`, `entitlement.manage`
+- POST /identity/end-users/{identifier}/reset-restrictions requires `human.reset_password` in the selected root and a reason.
 - POST /identity/end-users/{identifier}/reset requires `human.reset_password`
 - POST /identity/end-users/{identifier}/entitlements requires `entitlement.manage`
 - POST /identity/end-users/{identifier}/entitlements/{grant_id}/{action} requires `entitlement.manage`
@@ -196,7 +199,7 @@ All routes below require a selected administrator root. The following root-wide 
 All repair endpoints require the findings read bundle. POST /findings/{identifier}/verify and POST /resource-health/refresh also require `filesystem_access.verify` because both persist observations and update findings.
 POST /findings/{identifier}/preview also requires `reconcile_plan.read`. POST /findings/{identifier}/reconcile adds root configuration and job creation to preview permissions. POST /findings/{identifier}/review requires preview, root configuration and job approval across all represented scopes.
 
-### Control center and audit links
+### M7.8 control center and audit links
 
 GET /findings with overview=true uses the existing findings read permissions. Visible work additionally passes the job read checks for each represented scope. GET /audit-events retains the root audit permission and adds root-local identifiers for navigation. Each destination checks its own permissions.
 

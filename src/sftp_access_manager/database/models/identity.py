@@ -1,7 +1,8 @@
 """Persistent identity and root boundaries."""
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import BigInteger, ForeignKey, String
+from sftp_access_manager.database.types import json_document_type
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sftp_access_manager.database.base import Base, IdMixin, TimestampMixin
@@ -34,6 +35,18 @@ class PasswordCredential(TimestampMixin, Base):
     must_change: Mapped[bool]
     failures: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None]
+    login_guard: Mapped[dict[str, object]] = mapped_column(json_document_type(), default=dict, server_default="{}")
+
+
+class LoginDenials(Base):
+    """Fixed cardinality current windows. Completed summaries go to the append-only audit log."""
+    __tablename__ = "login_denials"
+    plane: Mapped[str] = mapped_column(String(16), primary_key=True)
+    first_at: Mapped[datetime]
+    last_at: Mapped[datetime]
+    invalid: Mapped[int] = mapped_column(BigInteger)
+    restricted: Mapped[int] = mapped_column(BigInteger)
+    capacity: Mapped[int] = mapped_column(BigInteger)
 
 
 class LoginSession(Base):

@@ -72,20 +72,17 @@ def preview(db: Session, repository: RequestRepository, intent: Intent, defaults
     targets, names = repository.occupied()
     inherited: dict[str, str] = {}
     warnings: list[str] = []
-    others = 0
     dependencies: list[str] = []
     if intent.target_id:
         target = db.scalar(select(User).where(User.id == intent.target_id))
         if not target or not target.access_enabled:
             raise ValueError("Target unavailable")
         username = target.username
-        for entitlement in db.scalars(select(Entitlement).where(
-                Entitlement.target_id == target.id, Entitlement.deleted_at.is_(None))):
-            if entitlement.principal_id == intent.person_id:
-                raise ValueError("This entitlement already exists")
-            dependencies.append(entitlement.id)
-            if entitlement.effective:
-                others += 1
+        from sftp_access_manager.identity.dedicated import unavailable
+        reason = unavailable(db, target)
+        if reason:
+            raise ValueError(reason)
+        dependencies.extend(db.scalars(select(Entitlement.id).where(Entitlement.target_id == target.id)))
         for role in target.roles:
             for grant in role.permission_grants:
                 dependencies.append(grant.id)
@@ -93,7 +90,7 @@ def preview(db: Session, repository: RequestRepository, intent: Intent, defaults
                     path = grant.folder.path.removeprefix(root)
                     if inherited.get(path) != "write":
                         inherited[path] = "read" if grant.permission.value == "read" else "write"
-        warnings.append("Existing target access is inherited. Changes affect all users of this account.")
+        warnings.append("Existing target access is inherited. Review all inherited folders before assigning this dedicated account.")
     else:
         username = intent.new_target or suggest(name, "_sftp", 32, targets, repository.root_id + name)
         if username in targets:
@@ -109,9 +106,9 @@ def preview(db: Session, repository: RequestRepository, intent: Intent, defaults
             raise ValueError("Duplicate folder")
         paths.add(path)
         if path in inherited and (item.expires_at or inherited[path] != item.permission):
-            raise ValueError("Conflicting existing access. Review the target or use a dedicated account")
+            raise ValueError("Conflicting existing access. Review the target or use a new account")
         if item.expires_at and intent.target_id and path not in inherited:
-            raise ValueError("Use a dedicated target for individually expiring access")
+            raise ValueError("Use a new target for individually expiring access")
         match = next((role for role in roles if (not item.role_id or role.id == item.role_id)
                       and exact(role, item)), None)
         if item.role_id and not match:
@@ -143,7 +140,7 @@ def preview(db: Session, repository: RequestRepository, intent: Intent, defaults
         "root": root, "version": version, "defaults_version": revision, "person": name,
         "provisioning_policy": provisioning, "enrollment_policy": enrollment, "target": username, "create_target": not intent.target_id,
         "create_person": not intent.person_id, "access": plans, "inherited": inherited,
-        "existing_end_users": others, "warnings": warnings, "blockers": blockers, "host_verification_required": True,
+        "existing_end_users": 0, "warnings": warnings, "blockers": blockers, "host_verification_required": True,
     }
     encoded = json.dumps([intent.model_dump(mode="json"), result, sorted(dependencies)], sort_keys=True)
     result["digest"] = sha256(encoded.encode()).hexdigest()

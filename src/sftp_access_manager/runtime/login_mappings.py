@@ -14,7 +14,7 @@ from sftp_access_manager.linux.login import PAM, SEUSERS, check_target, guard, l
 from sftp_access_manager.linux.sshd import checked
 from sftp_access_manager.runtime.install_plan import ETC, Site
 
-LOGIN_SHA256 = "68efb106f63a707c11eebebd81ed7594c347804e23d5965efb5d1416429a8500"
+LOGIN_SHA256 = "1f62f87cb2f7ceaebff9a5bcdd0baaeb3518a94b2c54045f30355b6d998ce7fe"
 
 RECORD = ETC + "/login-owned.json"
 

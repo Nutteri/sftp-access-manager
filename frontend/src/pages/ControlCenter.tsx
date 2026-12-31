@@ -63,6 +63,7 @@ function destination(item:Signal) {
 function Action({item,row=false}:{item:Signal;row?:boolean}){
   const label=row?subject(item):item.finding?"Review finding":item.job?"Review job":item.person?"Review end user":
     item.service?"Inspect certificate":"Inspect health";
+  if(item.title==="Administrator sign-in restricted")return <span>{row?item.title:"Contact the superuser"}</span>;
   if(item.service)return <a href={"#"+item.service.replaceAll(" ","-")}>{label} →</a>;
   return <Link to={destination(item)}>{label} →</Link>;
 }

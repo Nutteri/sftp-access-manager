@@ -49,3 +49,6 @@
 (allow sftpm_provision_t selinux_login_config_t (file (getattr)))
 (allow sftpm_provision_t systemd_unit_file_t (dir (search getattr)))
 (allow sftpm_provision_t systemd_unit_file_t (lnk_file (getattr read)))
+(typetransition sftpm_apply_t user_home_t dir sftpm_managed_dir_t)
+(typetransition sftpm_apply_t sftpm_managed_dir_t dir sftpm_managed_dir_t)
+(allow sftpm_apply_t sftpm_managed_dir_t (dir (open read create write add_name setattr)))

@@ -55,12 +55,12 @@ it("keeps a stale edit on screen without overwriting the newer version",async ()
   expect(screen.getByLabelText("Key provisioning policy")).toHaveValue("choice");
   expect(close).not.toHaveBeenCalled();
 });
-it("retains existing enrollment and shows shared access before adding folders",async () => {
+it("retains existing enrollment and shows inherited access before adding folders",async () => {
   render(<Wizard initial={{...draft,intent:{person_id:"p",target_id:"t",access:[]}}} options={options} close={vi.fn()}/>);
   expect(screen.queryByLabelText("Credential enrollment")).toBeNull();
   expect(screen.queryByLabelText("Key provisioning policy")).toBeNull();
   await click("Continue");
-  expect(await screen.findByText(/everyone sharing/)).toBeInTheDocument();
+  expect(await screen.findByText(/Only unassigned/)).toBeInTheDocument();
   expect(request).not.toHaveBeenCalled();
 });
 it("rejects removed dependencies without silently creating replacements",async () => {

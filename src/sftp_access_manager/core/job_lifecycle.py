@@ -60,6 +60,11 @@ def decide(db: Session, job: Job, actions: list[JobAction], *, actor: str, decis
                 a.apply_status in {"failed", "refused"} for a in actions
         ) and len(remaining) == len(actions):
             raise DecisionConflict("Cancel untouched plans instead")
+        untouched_repair = (job.payload.get("workflow") == "finding_repair"
+                            and decision in ("reject", "cancel")
+                            and all(not a.execution_attempts and a.apply_status == "pending" for a in actions))
+        if job.payload.get("cutoff_policy") and not untouched_repair:
+            raise DecisionConflict("Resolve outstanding session termination and verification first")
         if any(a.action_kind in STAGE_NAMES for a in remaining):
             raise DecisionConflict("Use the managed account cancellation workflow")
         # A drift repair does not own a grant revocation. Closing its job

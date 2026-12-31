@@ -30,7 +30,7 @@ def test_scoped_search_and_paths(factory: sessionmaker[Session]) -> None:
     target = admin.post("/users", json={"username":"shared"}).json()["id"]
     for name in ("alice", "bob", "unused"):
         person = admin.post(PEOPLE, json={"username":name, "password":TEMP}).json()["id"]
-        if name != "unused":
+        if name == "alice":
             assert admin.post(f"{PEOPLE}/{person}/entitlements", json={"target_id":target}).is_success
     folder = admin.post("/folders",json={"path":"/sftp/a/data/invoices","owner":"owner","group":"team","mode":448}).json()["id"]
     for permission in ("read","write"):
@@ -38,7 +38,7 @@ def test_scoped_search_and_paths(factory: sessionmaker[Session]) -> None:
         assert admin.post("/permission-grants",json={"role_id":role,"folder_id":folder,"permission":permission}).is_success
         assert admin.post(f"/users/{target}/roles/{role}",json={}).is_success
     account = first(admin)
-    assert account["access"] == "active" and account["other_assignments"] == 1
+    assert account["access"] == "active" and account["other_assignments"] == 0
     entry, = account["folders"]
     assert entry["effective"] and entry["permission"] == "write" and entry["path"] == "/data/invoices"
     assert [s["role"] for s in entry["sources"]] == ["read","write"]
@@ -46,13 +46,13 @@ def test_scoped_search_and_paths(factory: sessionmaker[Session]) -> None:
     grant_id = entry["sources"][1]["grant_id"]
     for kind, identifier in (("role", role), ("grant", grant_id), ("folder", folder), ("target", target)):
         scoped = admin.get(URL, params={"subject":kind, "resource_id":identifier, "limit":1}).json()
-        assert scoped["total"] == 2 and len(scoped["people"]) == 1
+        assert scoped["total"] == 1 and len(scoped["people"]) == 1
         assert scoped["people"][0]["accounts"][0]["folders"] == [entry]
     assert admin.get(URL, params={"subject":"person","resource_id":person}).json()["people"][0]["accounts"] == []
     assert admin.get(URL+"?subject=role").status_code == 422
-    for term, total in (("ALICE",1),("shared",2),("invoice",2),("write",2),("%",0)):
+    for term, total in (("ALICE",1),("shared",1),("invoice",1),("write",1),("%",0)):
         assert admin.get(URL,params={"search":term}).json()["total"] == total
-    assert admin.get(URL+"?state=unassigned").json()["total"] == 1
+    assert admin.get(URL+"?state=unassigned").json()["total"] == 2
     assert admin.get(URL+"?limit=1&offset=1").json()["people"][0]["username"] == "bob"
     assert admin.get(URL+"?limit=51").status_code == 422
     with factory.begin() as db:

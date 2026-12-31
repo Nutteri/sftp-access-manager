@@ -58,6 +58,7 @@ def test_people_and_individual_revocation(factory: sessionmaker[Session]) -> Non
     target = admin.post("/users", json={"username": "shared"}).json()["id"]
     blocked = admin.post("/users", json={"username": "blocked", "enabled": False}).json()["id"]
     people = []
+    second = admin.post("/users", json={"username": "second"}).json()["id"]
     grants = []
     for name in ("ann", "ben"):
         result = admin.post(PEOPLE, json=dict(username=name, password=TEMP))
@@ -65,7 +66,9 @@ def test_people_and_individual_revocation(factory: sessionmaker[Session]) -> Non
         people.append(result.json()["id"])
         path = PEOPLE + "/" + people[-1] + "/entitlements"
         assert admin.post(path, json={"target_id": blocked}).status_code == 409
-        grant = admin.post(path, json={"target_id": target})
+        if grants:
+            assert admin.post(path, json={"target_id": target}).status_code == 409
+        grant = admin.post(path, json={"target_id": second if grants else target})
         assert grant.status_code == 201, grant.text
         assert grant.json()["effective"]
         grants.append(grant.json()["id"])
@@ -86,9 +89,9 @@ def test_people_and_individual_revocation(factory: sessionmaker[Session]) -> Non
     with factory.begin() as db:
         bind_worker(db, "/sftp/a")
         keys = [InboundAuthorizedKeyRepository(db).create(
-            user_id=target, entitlement_id=gid, public_key="ssh-ed25519 AAA" + str(i), fingerprint="fp" + str(i)
+            user_id=second if i else target, entitlement_id=gid, public_key="ssh-ed25519 AAA" + str(i), fingerprint="fp" + str(i)
         ) for i, gid in enumerate(grants)]
-        stale = authorized_keys_sync_action(db.get(User, target), keys)
+        stale = authorized_keys_sync_action(db.get(User, target), keys[:1])
     response = admin.post(lifecycle + "disable", json=confirm)
     assert response.status_code == 200, response.text
     job = response.json()["removal_jobs"][0]
@@ -138,6 +141,8 @@ def test_end_user_reset_and_expiry(factory: sessionmaker[Session]) -> None:
         assert not grant.effective
         assert expire_due(db) == 1
         assert expire_due(db) == 0
+    successor = admin.post(PEOPLE, json=dict(username="successor", password=TEMP)).json()["id"]
+    assert admin.post(f"{PEOPLE}/{successor}/entitlements", json={"target_id": target}).status_code == 409
     assert admin.post(path + "/" + grant.id + "/restore", json=dict(confirm="uploads")).status_code == 409
 
 
@@ -198,3 +203,21 @@ def test_policy_is_scoped_and_versioned(factory: sessionmaker[Session]) -> None:
     assert admin.post(path, json={**change, "policy_revision": 2, "enrollment_policy": "automatic"}).status_code == 200
     assert admin.post(path, json=change).status_code == 409
     assert admin.get(PEOPLE).json()[0]["policy_revision"] == 3
+
+
+def test_exclusive_assignment_and_key_boundary(factory: sessionmaker[Session]) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    _, admin, actor, roots = setup_admin(factory)
+    alice, bob = [admin.post(PEOPLE, json=dict(username=name, password=TEMP)).json()["id"]
+                  for name in ("alice", "bob")]
+    for name in ("first", "second"):
+        target = admin.post("/users", json={"username": name}).json()["id"]
+        assert admin.post(f"{PEOPLE}/{alice}/entitlements", json={"target_id": target}).status_code == 201
+        key = {"public_key": "ssh-ed25519 AAAA", "fingerprint": "test"}
+        assert admin.post(f"/users/{target}/authorized-keys", json=key).status_code == 409
+    with factory() as db:
+        db.add(Entitlement(root_id=roots[0], principal_id=bob, target_id=target,
+                           target_name="second", created_by_id=actor))
+        with pytest.raises(IntegrityError):
+            db.flush()

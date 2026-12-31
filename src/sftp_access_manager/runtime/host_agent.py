@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from sftp_access_manager.core.execution_policy import ExecutionPolicy, ExecutionPolicyMode
 from sftp_access_manager.core.host_layout import HostRoot
+from sftp_access_manager.database import execution
 from sftp_access_manager.database.connection import build_engine_from_settings, validate_database_startup
 from sftp_access_manager.identity.boundary import bind_worker
 from sftp_access_manager.linux.executor import RealCommandExecutor, host_lock, protected_path, service_credentials
@@ -18,15 +19,32 @@ from sftp_access_manager.worker.queue import Claim, lock_slot
 from sftp_access_manager.worker.runtime_policy import COMMANDS, HOST_CAPABILITIES
 
 
-def process(db: Session, profile: WorkerProfile) -> str:
+def reserve_host(db: Session, profile: WorkerProfile) -> str | None:
+    """Commit helper ownership before touching Linux. Never resume a started handoff."""
+    if not profile.real_execution_enabled or not profile.managed_host:
+        return None
+    bind_worker(db, profile.managed_root)
+    execution.protect(db)
+    slot = lock_slot(db, "host")
+    if slot and slot.token and slot.state == "host_pending":
+        if db.info.get("protected_execution"):
+            execution.handoff(db, slot)
+        else:
+            slot.state = "host_started"
+        return slot.token
+    return None
+
+
+def process(db: Session, profile: WorkerProfile, token: str | None = None) -> str:
     if not profile.real_execution_enabled or not profile.managed_host:
         return "disabled"
     root = HostRoot(profile.managed_root)
     bind_worker(db, root.path)
     if not db.info.get("root_id"):
         raise ValueError("Unregistered host root")
+    execution.protect(db)
     slot = lock_slot(db, "host")
-    if not slot or (slot.token and slot.state != "host_pending"):
+    if not slot or slot.token != token or (slot.token and slot.state != "host_started"):
         return "idle"
     caps = frozenset(profile.capabilities) & HOST_CAPABILITIES
     # No generic privileged filesystem, SSH configuration or service control actions.
@@ -64,8 +82,11 @@ def main() -> None:
     engine = build_engine_from_settings(settings)
     try:
         validate_database_startup(engine, settings)
-        with host_lock(wait=True), Session(engine, autoflush=False) as db, db.begin():
-            process(db, profile)
+        with host_lock(wait=True), Session(engine, autoflush=False) as db:
+            with db.begin():
+                token = reserve_host(db, profile)
+            with db.begin():
+                process(db, profile, token)
     finally:
         engine.dispose()
 

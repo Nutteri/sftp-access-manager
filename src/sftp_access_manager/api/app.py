@@ -253,7 +253,19 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if application.state.database_engine is not None and application.state.settings.database_validate_on_startup:
             validate_database_startup(application.state.database_engine, application.state.settings)
-        yield
+        if not application.state.settings.managed_host:
+            yield
+            return
+        import asyncio
+        from contextlib import suppress
+        from sftp_access_manager.identity.protection import maintain
+        maintenance = asyncio.create_task(maintain(application.state.session_factory))
+        try:
+            yield
+        finally:
+            maintenance.cancel()
+            with suppress(asyncio.CancelledError):
+                await maintenance
 
     resolved_settings = settings or get_settings()
     origin = resolved_settings.public_origin
@@ -422,6 +434,7 @@ def create_app(
             for permission in (PRINCIPAL_READ, RECONCILE_PLAN_READ, JOB_CREATE):
                 require_permission_scopes(session, current_principal, permission, scopes)
 
+        require_reconciliation_ownership(session, current_principal, payload.user_ids, "bulk_user_reconcile")
         for user in sorted(users, key=lambda candidate: candidate.username):
             require_mutable_user(session, user)
         service = read_only_management_service(app, session)
@@ -717,6 +730,7 @@ def create_app(
         scopes = represented_user_scopes(user, default_managed_root=request_root(app, session))
         for permission in (PRINCIPAL_READ, RECONCILE_PLAN_READ, JOB_CREATE):
             require_permission_scopes(session, current_principal, permission, scopes)
+        require_reconciliation_ownership(session, current_principal, [user.id], "user_reconcile")
         require_mutable_user(session, user)
         try:
             plan = read_only_management_service(app, session).generate_reconcile_plan_for_user(user_id)
@@ -1549,7 +1563,9 @@ def create_app(
             raise not_found("permission grant", grant_id)
         for right in (GRANT_READ, JOB_READ, RECONCILE_PLAN_READ):
             require_permission_scope(session, current_principal, right, grant.folder.path)
-        job = JobRepository(session).latest_grant_job(grant.role_id, grant.folder_id)
+        from sftp_access_manager.core.grant_cutoff import outstanding
+        job = outstanding(session, grant.role, grant.folder) or JobRepository(session).latest_grant_job(
+            grant.role_id, grant.folder_id)
         actions: list[JobAction] = []
         if job:
             require_job_read(session, current_principal, job)
@@ -1559,7 +1575,9 @@ def create_app(
         except ReadOnlyManagementError:
             plan = None
         states = {a.apply_status for a in actions}
-        if plan is None:
+        if job and job.payload.get("cutoff_policy") and job.status != "succeeded":
+            state = "failed" if job.status == "failed" else "partial" if "applied" in states else "pending"
+        elif plan is None:
             state = "unverified"
         elif not plan.actions:
             state = "enforced"
@@ -1649,10 +1667,13 @@ def create_app(
         role, folder = pair
         for permission in (GRANT_READ, JOB_CREATE, RECONCILE_PLAN_READ):
             require_permission_scope(session, current_principal, permission, folder.path)
-        job = change_grant(
-            session, read_only_management_service(app, session), role=role, folder=folder,
-            actor=current_principal.username, reason=payload.reason, operation="reconcile",
-        )
+        try:
+            job = change_grant(
+                session, read_only_management_service(app, session), role=role, folder=folder,
+                actor=current_principal.username, reason=payload.reason, operation="reconcile",
+            )
+        except GrantConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
         session.commit()
         return job_response(job)
 
@@ -1776,7 +1797,19 @@ def create_app(
         current_principal: Principal = Depends(get_current_principal),
         session: Session = request_session,
     ) -> JobActionApprovalResponse:
-        require_job_action_approval(session, current_principal, get_job_action_or_404(session, job_id=job_id, action_id=action_id))
+        selected = get_job_action_or_404(session, job_id=job_id, action_id=action_id)
+        require_job_action_approval(session, current_principal, selected)
+        job = session.get(Job, job_id)
+        if job and job.payload.get("cutoff_policy"):
+            actions = lock_review(session, job)
+            if (not payload.cutoff_digest or payload.cutoff_digest != job.result.get("submission", {}).get("plan")
+                    or job.status != "pending" or selected not in actions):
+                raise HTTPException(409, "Review the complete withdrawal and session impact")
+            for item in actions:
+                if item.id != action_id and not item.approved and item.apply_status == "pending":
+                    require_job_action_approval(session, current_principal, item)
+                    approve_job_action_metadata(session, job_id=job_id, action_id=item.id,
+                                                approved_by=current_principal.username, reason=payload.reason)
         action = approve_job_action_metadata(
             session,
             job_id=job_id,
@@ -1797,6 +1830,9 @@ def create_app(
     ) -> JobActionApprovalResponse:
         record = get_job_action_or_404(session, job_id=job_id, action_id=action_id)
         require_job_action_approval(session, current_principal, record)
+        job = session.get(Job, job_id)
+        if job and job.payload.get("cutoff_policy") and record.apply_status == "pending":
+            raise HTTPException(409, "Review the complete withdrawal first")
         require_permission_scopes(session, current_principal, JOB_REAPPROVE,
                                   job_action_authorization_scopes(session, record))
         action = approve_job_action_metadata(
@@ -2267,6 +2303,13 @@ def represented_user_scopes(user: User, *, default_managed_root: str) -> tuple[s
     if user.sftp_root_folder is not None:
         scopes.add(user.sftp_root_folder.path)
     return tuple(sorted(scopes)) or (default_managed_root,)
+
+
+def require_reconciliation_ownership(session: Session, actor: Principal, ids: list[str], workflow: str) -> None:
+    from sftp_access_manager.identity.reconciliation import require_accounts
+    if "root_id" in session.info:
+        session.info["reconciliation_audit"] = (session.info["root_id"], actor.username, actor.id, workflow, len(ids))
+    require_accounts(session, actor, ids)
 
 
 def require_mutable_user(session: Session, user: User) -> None:

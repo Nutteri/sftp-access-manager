@@ -28,15 +28,16 @@ def test_scope(path: str) -> None:
 
 def test_guard_before_and_after_creation(monkeypatch: pytest.MonkeyPatch) -> None:
     worker = ScopedWorkerExecutor(ROOT.path, frozenset({Cap.FILESYSTEM_CREATE_DIRECTORY}), managed_host=True)
+    worker._directory = Mock()
     checks = Mock()
     checks.run.side_effect = respond
     worker.labels = checks
     with patch.object(RealCommandExecutor, "run") as mutation:
-        monkeypatch.setattr(labels, "directory_present", lambda p: p != TARGET or mutation.called)
+        monkeypatch.setattr(labels, "directory_present", lambda p: True)
         worker.run(("mkdir", "-p", TARGET))
         mutation.assert_called_once()
     commands = [c.args[0] for c in checks.run.call_args_list]
-    assert commands.count(("matchpathcon", "-V", TARGET)) == 1
+    assert commands.count(("matchpathcon", "-V", TARGET)) == 2
     assert commands.count(("matchpathcon", "-V", ROOT.path + "/inbox")) == 2
 
 
@@ -55,6 +56,7 @@ def test_guard_rejects_before_acl(fault: str, monkeypatch: pytest.MonkeyPatch) -
                 return CommandResult(command, 1, "", "", False)
         return respond(command)
 
+    worker._directory = Mock()
     worker.labels = Mock(run=run)
     with patch.object(RealCommandExecutor, "run") as mutation, pytest.raises((ValueError, RuntimeError)):
         worker.run(("setfacl", "-m", "g:example:r-x", TARGET))

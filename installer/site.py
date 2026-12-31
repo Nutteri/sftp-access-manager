@@ -10,11 +10,11 @@ from typing import Callable
 
 from installer.linux.executor import Stop, protected
 
-VERSION = "1.0.0-rc2"
-APP = "0.2.0rc11"
+VERSION = "1.0.0-rc3"
+APP = "0.2.0rc12"
 ARCHIVES = {
-    "65d8ecee065bbe60e360a006252d34d5a9b203dc8deadcd527a8cd07f6a0a272": "frozen",
-    "0f38309a33ee663d9f676999124057430d31cb806e53cc5dde5c68d30f75406c": "distribution",
+    "24a74afe147e174a6b4785dafe958508424f568bd2d4287c442cbfdcd01c8a45": "frozen",
+    "a28d051a588f6af74363378caa2a619fab3578408b8bdf599fac5f67582b2011": "distribution",
 }
 TEMP_ROLE = "deployment_admin"
 CAPABILITIES = tuple("""authorized_keys_sync authorized_keys_remove acl_modify_access acl_modify_default

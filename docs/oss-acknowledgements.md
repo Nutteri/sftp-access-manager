@@ -1,6 +1,6 @@
 # OSS acknowledgements
 
-[Operator guide](README.md) · SFTP Access Manager 0.2.0rc11
+[Operator guide](README.md) · SFTP Access Manager 0.2.0rc12
 
 SFTP Access Manager relies on the work of open-source maintainers and contributors. We thank the communities behind the projects listed below.
 

@@ -21,7 +21,7 @@ Use Node.js 24 and npm 11. Both interfaces are built from the same package.
 ```sh
 cd frontend
 npm ci --ignore-scripts
-npm run test:run
+npm run test:run -- --maxWorkers=2
 npm run build
 ```
 

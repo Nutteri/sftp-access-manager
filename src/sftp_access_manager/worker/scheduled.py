@@ -75,7 +75,17 @@ def scan(db: Session, service: ReadOnlyManagementService, *, queue: bool, limit:
     manual = len(report.items) - len(plan.actions)
     duplicates = 0
     for action in plan.actions:
+        if action.kind.value == "remove_acl" or (
+                action.kind.value == "set_acl" and action.parameters.get("permissions") == "r-x"):
+            # A reduction needs a folder-specific impact preview and ordered cutoff.
+            manual += 1
+            continue
         if not reviewable(action, root):
+            manual += 1
+            continue
+        from sftp_access_manager.core.directory_review import prepare
+        action = prepare(db, root, action)
+        if (action.directory_review or "").startswith("blocked"):
             manual += 1
             continue
         digest = planned_action_hash(action)

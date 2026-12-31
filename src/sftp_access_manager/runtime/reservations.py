@@ -77,6 +77,7 @@ def restore(conn: Connection, ledger: Ledger) -> int:
                         WHERE status NOT IN ('succeeded','cancelled','rejected','retired'))
         AND NOT EXISTS (SELECT FROM sftp_access_manager.job_actions
                         WHERE apply_status NOT IN ('applied','cancelled','rejected','retired'))
+        AND NOT EXISTS (SELECT FROM sftp_access_manager.execution_attempts WHERE outcome IS NULL)
         AND NOT EXISTS (SELECT FROM sftp_access_manager.worker_slots WHERE token IS NOT NULL
                         OR claimed_at IS NOT NULL OR action_id IS NOT NULL OR action_hash IS NOT NULL)
     """)):

@@ -78,4 +78,5 @@ def retire(db: Session, action: PlannedAction, record: JobAction, roots: tuple[s
             or any(dependencies(db, folder).values())):
         raise ValueError("Stale or unauthorized folder retirement")
     folder.retired = True
-    record.lifecycle_closed = True
+    if not db.info.get("protected_execution"):
+        record.lifecycle_closed = True

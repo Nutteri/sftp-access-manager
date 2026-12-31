@@ -26,7 +26,7 @@ CONFIG = STATE / "inputs.json"
 
 def bundle(rehearsal: bool) -> tuple[str, dict[str, bytes]]:
     name, owner, namespace = (
-        ("release.tar.gz", "rehearsal", "sftp-manager-rc11-rehearsal") if rehearsal
+        ("release.tar.gz", "rehearsal", "sftp-manager-rc12-rehearsal") if rehearsal
         else ("application.tar.gz", "release", "sftp-manager-application-v1"))
     manifest, signature = KIT / "SHA256SUMS", KIT / "SHA256SUMS.sig"
     for path in (SIGNERS, manifest, signature, KIT / name):
@@ -97,7 +97,7 @@ def parser() -> argparse.ArgumentParser:
     modes.add_argument("--recover", choices=("ssh", "pam"), help=argparse.SUPPRESS)
     p.add_argument("--config", type=Path, help="Absolute path to protected site JSON")
     p.add_argument("--json", action="store_true", help="Machine-readable readiness checks")
-    p.add_argument("--rehearsal", action="store_true", help="Accept only the frozen RC11 rehearsal signature")
+    p.add_argument("--rehearsal", action="store_true", help="Accept only the frozen RC12 rehearsal signature")
     return p
 
 

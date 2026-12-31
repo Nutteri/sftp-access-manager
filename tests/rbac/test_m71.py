@@ -46,6 +46,7 @@ def test_role_routes(factory: Factory, role: str) -> None:
     defaults = {"version": 0, "defaults": {"parent": "/drop"}}
     assert client.put(BASE + "/defaults", json=defaults).status_code == (200 if platform else 403)
     assert client.post(path + "/reset", json={"password": TEMP + " changed"}).status_code == (204 if platform else 403)
+    assert client.post(path + "/reset-restrictions", json={"reason":"Identity confirmed"}).status_code == (204 if platform else 403)
     policy = dict(enrollment_policy="manual", policy_revision=1, reason="Review new keys")
     assert client.post(path + "/enrollment-policy", json=policy).status_code == (200 if manage else 403)
     assert client.patch(path, json={"display_name": "Employee"}).status_code == (204 if manage else 403)

@@ -96,6 +96,10 @@ def disable_pairs(
     groups = grouped(grants)
     impacts = {p.grants[0].id: p.impact for p in review.pairs} if review else {}
     operation = "bulk_disable" if review else "expire"
+    if not review and session.info.get("root_id"):
+        selected = frozenset(g.id for g in grants)
+        impacts = {group[0].id: preview_grant(session, inventory, group[0], "disable", None,
+                                             actor, excluded=selected) for group in groups}
     history = {
         g.id: {"scheduled_by": g.scheduled_by, "schedule_reason": g.schedule_reason,
                "expires_at": g.expiry_utc.isoformat() if g.expiry_utc else None}

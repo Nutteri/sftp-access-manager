@@ -7,7 +7,7 @@ import { usePrincipal } from "../../principal/PrincipalContext";
 import { InlineMutationError } from "./DesiredStateShared";
 
 function Changes({ actions }: { actions: PlannedAction[] | null }): ReactElement {
-  if (!actions) return <p role="alert">ACL inventory unavailable. Changes can be recorded but enforcement cannot be verified.</p>;
+  if (!actions) return <p role="alert">ACL inventory unavailable. Restore inventory before confirming a withdrawal.</p>;
   if (!actions.length) return <p>No ACL changes needed.</p>;
   return <ul>{actions.map((action) => <li key={action.kind}>{action.description}</li>)}</ul>;
 }
@@ -22,18 +22,18 @@ export function ImpactSummary({ review }: { review: Impact }): ReactElement {
         ).filter(([, count]) => count).map(([label, count]) => count + " " + label).join(" · ")}</p>
         <div className="table-wrap">
           <table className="data-table">
-            <thead><tr><th>User</th><th>Before</th><th>After</th><th>Impact</th><th>Remaining roles</th></tr></thead>
+            <thead><tr><th>User</th><th>Before</th><th>After</th><th>Impact</th><th>Sessions</th><th>Remaining roles</th></tr></thead>
             <tbody>{review.members.map(member => (
               <tr key={member.username}>
                 <td>{member.username}</td><td>{member.before ?? "None"}</td><td>{member.after ?? "None"}</td>
-                <td>{member.impact}</td><td>{member.remaining_roles.join(", ") || "None"}</td>
+                <td>{member.impact}</td><td>{["lost", "downgraded"].includes(member.impact) ? "Disconnect all" : "Keep"}</td><td>{member.remaining_roles.join(", ") || "None"}</td>
               </tr>
             ))}</tbody>
           </table>
         </div>
       </> : <p>No users assigned to this role.</p>}
       <Changes actions={review.actions} />
-      <p>Access reflects managed roles on this folder. Existing descendants are unchanged. Linux changes require separate approval.</p>
+      <p>Access reflects managed roles on this folder. Existing descendants are unchanged. Review all withdrawal steps together in the job.</p>
     </section>
   );
 }
@@ -114,7 +114,7 @@ export function GrantManagement({ grant, onComplete }: {
         </label>
       </div>
       {(change.operation === "disable" || (change.operation === "update" && change.permission === "read")) &&
-        <p>Open files may remain usable after enforcement. For urgent cutoff, contain each affected target account first. This interrupts every user sharing it.</p>}
+        <p>Accounts losing access or write rights will disconnect from all folders. Equivalent access through another role preserves sessions. Until verification completes, open files may still be usable.</p>}
       {disabled && state?.status !== "enforced" && <p>Verify enforcement before permanent deletion.</p>}
       {review.data && <ImpactSummary review={review.data} />}
       <InlineMutationError error={review.error ?? save.error} />

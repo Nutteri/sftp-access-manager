@@ -566,6 +566,7 @@ class JobActionApprovalRequest(BaseModel):
     # the resolved current principal and never trusts this client value.
     actor: str | None = None
     reason: str
+    cutoff_digest: str | None = None
 
 
 class JobActionApprovalResponse(BaseModel):

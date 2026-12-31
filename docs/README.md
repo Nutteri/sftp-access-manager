@@ -1,6 +1,6 @@
 # SFTP Access Manager
 
-**Operator guide · Edition 7 · Application 0.2.0rc11 · Candidate for supervised evaluation**
+**Operator guide · Edition 8 · Application 0.2.0rc12 · Candidate for supervised evaluation**
 
 Manage SFTP accounts, folder permissions and personal SSH keys on a dedicated Linux host. The database records desired access. Workers apply approved changes and the scheduler compares them with the host. A submitted request alone does not establish that access has changed.
 

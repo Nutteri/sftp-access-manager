@@ -36,6 +36,8 @@ class InboundAuthorizedKeyRepository(Repository):
         validated_fingerprint = validate_required_text(fingerprint, field_name="fingerprint")
         if self.get_by_user_and_public_key(user_id, validated_public_key) is not None:
             raise ValueError("inbound authorized key already exists for user")
+        if not entitlement_id and self.session.info.get("root_id"):
+            raise ValueError("Enroll keys through the assigned end user")
         if entitlement_id:
             from sftp_access_manager.database.models import Entitlement
             grant = self.session.get(Entitlement, entitlement_id, with_for_update=True)

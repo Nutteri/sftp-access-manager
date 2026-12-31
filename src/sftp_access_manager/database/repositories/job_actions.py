@@ -6,6 +6,7 @@ from datetime import datetime
 
 from sqlalchemy import select, update
 
+from sftp_access_manager.database import execution
 from sftp_access_manager.database.models import JobAction
 from sftp_access_manager.database.repositories.base import Repository
 
@@ -102,12 +103,20 @@ class JobActionRepository(Repository):
         return job_action
 
     def mark_refused(self, job_action: JobAction, *, reason: str) -> JobAction:
+        if self.session.info.get("protected_execution"):
+            execution.transition(self.session, job_action, "refuse", reason)
+            return job_action
         job_action.apply_status = "refused"
         job_action.apply_error = reason
         self.session.flush()
         return job_action
 
     def claim_for_apply(self, job_action: JobAction, *, actor: str, allowed_statuses: set[str]) -> bool:
+        if self.session.info.get("protected_execution"):
+            if job_action.apply_status not in allowed_statuses:
+                return False
+            execution.transition(self.session, job_action, "begin")
+            return True
         statement = (
             update(JobAction)
             .where(JobAction.id == job_action.id, ~JobAction.lifecycle_closed,
@@ -128,6 +137,9 @@ class JobActionRepository(Repository):
         return True
 
     def mark_applied(self, job_action: JobAction, *, actor: str, applied_at: datetime) -> JobAction:
+        if self.session.info.get("protected_execution"):
+            execution.transition(self.session, job_action, "complete")
+            return job_action
         job_action.apply_status = "applied"
         job_action.applied_by = actor
         job_action.applied_at = applied_at
@@ -135,7 +147,11 @@ class JobActionRepository(Repository):
         self.session.flush()
         return job_action
 
-    def mark_failed(self, job_action: JobAction, *, actor: str, failed_at: datetime, error: str) -> JobAction:
+    def mark_failed(self, job_action: JobAction, *, actor: str, failed_at: datetime, error: str,
+                    interrupted: bool = False) -> JobAction:
+        if self.session.info.get("protected_execution"):
+            execution.transition(self.session, job_action, "interrupt" if interrupted else "fail", error)
+            return job_action
         job_action.apply_status = "failed"
         job_action.applied_by = actor
         job_action.applied_at = failed_at

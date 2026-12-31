@@ -60,3 +60,7 @@
 (allow sftpm_services sssd_public_t (dir (search)))
 (allow sftpm_services init_var_run_t (dir (search)))
 (allow sftpm_host_t self (netlink_route_socket (create bind getattr read write nlmsg_read getopt setopt)))
+(type sftpm_managed_dir_t)
+(typeattributeset file_type (sftpm_managed_dir_t))
+(typeattributeset sftpm_search (sftpm_managed_dir_t))
+(allow sftpm_services fs_t (filesystem (getattr)))

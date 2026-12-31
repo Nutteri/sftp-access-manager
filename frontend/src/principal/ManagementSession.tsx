@@ -8,7 +8,8 @@ import { PrincipalContext } from "./PrincipalContext";
 type Root = { id: string; path: string };
 type Teams = Record<string, Record<string, string>>;
 type Assignment = {root_id: string; role: string; team_ids: string[]};
-type Account = { assignments?: Assignment[]; version?: string; teams?: Teams; id: string; is_active: boolean; username: string; roots: Root[] };
+import {LoginEvidence, LoginProtection, type Protection} from "./LoginProtection";
+type Account = Protection & { assignments?: Assignment[]; version?: string; teams?: Teams; id: string; is_active: boolean; username: string; roots: Root[] };
 type Login = Account & {
   principal_type: "superuser" | "administrative_user" | "end_user";
   csrf_token: string;
@@ -200,8 +201,10 @@ function Delegation({client, roots, teams}: {client: ApiClient; roots: Root[]; t
       <button disabled={busy}>Create administrator</button>
     </form>
     <p role="status">{admins.error ? String(admins.error) : status}</p>
+    <LoginEvidence client={client}/>
     {admins.data?.map(account => <section className="summary-panel" key={account.id + account.version}>
       <h2>{account.username} · {account.is_active ? "Active" : "Disabled"}</h2>
+      <LoginProtection account={account} client={client} path={path+"/"+account.id} refresh={()=>admins.refetch()}/>
       <Lifecycle client={client} kind="administrator" path={path+"/"+account.id+"/lifecycle"}
         active={account.is_active} name={account.username}
         refresh={async () => { await admins.refetch(); report("Administrator updated."); }} />

@@ -57,6 +57,21 @@ def dependencies(db: Session) -> dict[Key, set[Key]]:
     return graph
 
 
+def require_connected(keys: list[Key], owners: dict[Key, str | None],
+                      graph: dict[Key, set[Key]], allowed: set[str]) -> None:
+    """Visit each connected resource once, even when selected accounts overlap."""
+    todo = list(keys)
+    seen: set[Key] = set()
+    while todo:
+        current = todo.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        if owners.get(current) not in allowed:
+            raise OwnershipDenied("Team authority required for all connected resources")
+        todo.extend(graph.get(current, ()))
+
+
 def bind_ownership(db: Session, actor: Principal, selected: str | None,
                    params: dict[str, str], root_job: bool) -> None:
     root = db.info["root_id"]
@@ -83,21 +98,13 @@ def bind_ownership(db: Session, actor: Principal, selected: str | None,
         return
     if root_job and not privileged:
         raise OwnershipDenied("Root-wide jobs require a root administrator")
-    owners = {(row.kind, row.resource_id): row.team_id for row in db.scalars(select(Responsibility))}
+    owners: dict[Key, str | None] = {(row.kind, row.resource_id): row.team_id for row in db.scalars(select(Responsibility))}
     graph = dependencies(db) if not privileged else {}
 
     def check(key: Key) -> None:
         if privileged:
             return
-        todo, seen = [key], set()
-        while todo:
-            current = todo.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            if owners.get(current) not in allowed:
-                raise OwnershipDenied("Team authority required for all connected resources")
-            todo.extend(graph.get(current, ()))
+        require_connected([key], owners, graph, allowed)
 
     for kind, field in (("role", "role_id"), ("folder", "folder_id"), ("account", "user_id")):
         if field in params:

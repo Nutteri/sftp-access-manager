@@ -28,6 +28,10 @@ def create(db: Session, actor: Principal, person: Principal, target_id: str,
     if (not membership or membership.root_id != db.info["root_id"] or not person.is_active or person.deleted_at
             or not target or target.root_id != membership.root_id or not target.access_enabled):
         raise AccessConflict("An active end user and active target in this root are required")
+    from sftp_access_manager.identity.dedicated import unavailable
+    reason = unavailable(db, target)
+    if reason:
+        raise AccessConflict(reason)
     if expires and expires <= now():
         raise AccessConflict("Expiration must be in the future")
     grant = Entitlement(root_id=membership.root_id, principal_id=person.id, target_id=target.id,

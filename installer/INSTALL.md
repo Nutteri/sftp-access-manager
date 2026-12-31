@@ -1,4 +1,4 @@
-# Automated installation for 0.2.0rc11
+# Automated installation for 0.2.0rc12
 
 The pilot installation required a manual certificate relabel. The corrected installer passed a targeted retest. An uninterrupted clean installation of this revision has not been demonstrated. Use only on an empty, dedicated Rocky Linux 9.9 x86_64 machine with SELinux targeted and enforcing. It does not upgrade a site, import existing users, alter firewall rules, patch the kernel or reboot the machine.
 

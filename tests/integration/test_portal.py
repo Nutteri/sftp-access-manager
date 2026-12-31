@@ -165,6 +165,11 @@ def test_ownership_expiry_and_deprovisioning(factory: sessionmaker[Session]) -> 
         assert expire_credentials(db) == 1
         assert expire_credentials(db) == 0
         assert not item.sealed and item.removal_job_id
+    assert client.post(path, json=ISSUE).status_code == 409
+    with factory.begin() as db:
+        item = db.get(PortalCredential, key_id)
+        for action in db.scalars(select(JobAction).where(JobAction.job_id.in_([item.job_id, item.removal_job_id]))):
+            action.apply_status, action.applied_at = "applied", now()
     second = client.post(path, json=ISSUE).json()["key_id"]
     response = admin.post(f"{PEOPLE}/{person}/lifecycle/disable", json={"confirm":"person"})
     assert response.status_code == 200, response.text
@@ -240,6 +245,43 @@ def test_policy_change_fences_pending_automatic_installation(factory: sessionmak
     assert client.post(f"{path}/{key_id}/download", json={"password": PASSWORD}).status_code == 409
 
 
+def test_rotation_pressure_never_blocks_revocation(factory: sessionmaker[Session]) -> None:
+    from sftp_access_manager.worker.queue import eligible
+    _, client, path, _, _ = setup(factory, "automatic")
+    key = client.post(path, json=ISSUE).json()["key_id"]
+    for _ in range(3):
+        assert client.post(path, json=ISSUE | {"previous": key}).status_code == 409
+    with factory.begin() as db:
+        assert len(db.scalars(select(PortalCredential)).all()) == 1
+        item = db.get(PortalCredential, key)
+        assert item.key.enabled and not item.removal_job_id
+        action = db.scalars(select(JobAction).where(JobAction.job_id == item.job_id)).one()
+        action.apply_status, action.applied_at = "applied", now()
+    replacement = client.post(path, json=ISSUE | {"previous": key}).json()["key_id"]
+    with factory.begin() as db:
+        bind_worker(db, ROOT)
+        removal = db.get(PortalCredential, key).removal_job_id
+        install = db.get(PortalCredential, replacement).job_id
+        earlier = db.scalars(select(JobAction).where(JobAction.job_id == install)).one()
+        earlier.approved_at = now() - timedelta(minutes=2)
+        db.flush()
+        assert eligible(db).job_id == install  # Rotation cannot jump older eligible work.
+        earlier.apply_status, earlier.applied_at = "applied", now()
+    assert client.post(path, json=ISSUE | {"previous": replacement}).status_code == 409
+    with factory.begin() as db:
+        for item in db.scalars(select(PortalCredential)):
+            item.issued_at -= timedelta(minutes=2)
+    assert client.post(path, json=ISSUE | {"previous": replacement}).status_code == 409
+    assert client.post(f"{path}/{replacement}/revoke", json={"confirm": "alice"}).is_success
+    assert client.post(path, json=ISSUE).status_code == 409
+    with factory.begin() as db:
+        bind_worker(db, ROOT)
+        assert eligible(db).job_id == db.get(PortalCredential, replacement).removal_job_id != removal
+        for action in db.scalars(select(JobAction).where(JobAction.apply_status == "approved")):
+            action.apply_status, action.applied_at = "applied", now()
+    assert client.post(path, json=ISSUE).status_code == 201
+
+
 def test_self_removal_priority_and_worker_guard(factory: sessionmaker[Session]) -> None:
     from sftp_access_manager.worker.queue import eligible
     _, client, path, _, _ = setup(factory, "automatic")
@@ -285,3 +327,49 @@ def test_pending_policy_change(factory: sessionmaker[Session]) -> None:
         assert not action.approved and not action.approved_by and action.apply_status == "pending"
         review = f"/jobs/{job_id}/actions/{action.id}/approve"
     assert admin.post(review, json={"reason": "Approve after review", "actor": "operator"}).status_code == 200
+
+
+def test_verified_dedicated_handoff(factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime, timedelta
+    from sftp_access_manager.core.health import Check, record
+    from sftp_access_manager.database.models import Entitlement, HealthSnapshot, User
+
+    admin, client, path, _, person = setup(factory, "automatic")
+    grant_id = path.split("/")[-2]
+    with factory() as db:
+        target_id = db.get(Entitlement, grant_id).target_id
+    successor = admin.post(PEOPLE, json=dict(username="successor", password=TEMP)).json()["id"]
+    url = f"{PEOPLE}/{successor}/entitlements"
+    payload = {"target_id": target_id}
+    link = f"{PEOPLE}/{person}/entitlements/{grant_id}/"
+    key = client.post(path, json=ISSUE).json()["key_id"]
+    monkeypatch.setattr("sftp_access_manager.linux.filesystem.ensure_no_symlink_escape", lambda *args, **kwargs: None)
+    executor = StatefulOperationalExecutor(ROOT)
+    executor.users["alice"] = dict(uid="1001", gid="1001", gecos="alice", home=ROOT+"/alice", shell="/sbin/nologin")
+    executor.directories[ROOT+"/alice"] = dict(owner="alice", group="sftp_upload", mode=0o750)
+    with factory() as db:
+        install = db.get(PortalCredential, key).job_id
+    apply_reviewed(factory, install, executor)
+    assert client.post(f"{path}/{key}/revoke", json={"confirm": "alice"}).is_success
+    assert admin.post(link + "disable", json={"confirm": "alice"}).is_success
+    assert admin.post(url, json=payload).status_code == 409
+    assert admin.post(link + "delete", json={"confirm": "alice"}).is_success
+    assert admin.post(url, json=payload).status_code == 409
+    with factory() as db:
+        job = db.get(PortalCredential, key).removal_job_id
+    apply_reviewed(factory, job, executor)
+    from sftp_access_manager.worker.queue import summarize
+    with factory.begin() as db:
+        summarize(db, db.get(Job, job))
+    assert admin.post(url, json=payload).status_code == 409
+    for observed, age, status in [(("unknown",), 0, 409), ((), 20, 409), ((), 0, 201)]:
+        with factory.begin() as db:
+            target = db.get(User, target_id)
+            check = Check("account", target.id, target.username, "", "Authorized keys",
+                          "authorized_keys", (), target.updated_at.isoformat())
+            at = datetime.now(UTC) - timedelta(minutes=age)
+            evidence = record(check, None, observed, at)
+            db.merge(HealthSnapshot(root_id=target.root_id, evidence={check.key: evidence.model_dump(mode="json")}))
+        result = admin.post(url, json=payload)
+        assert result.status_code == status, result.text
+    assert client.post(path, json=ISSUE).status_code == 404

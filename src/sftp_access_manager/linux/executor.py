@@ -7,6 +7,8 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 import os
+import ctypes
+import hashlib
 import json
 import re
 import socket
@@ -171,6 +173,8 @@ class RealCommandExecutor:
         logger: Logger | None = None,
         host_environment: bool = False,
     ) -> None:
+        self._directory: DirectoryPin | None = None
+        self.directory_write_started = False
         self.host_environment = host_environment
         self.enable_real_execution = enable_real_execution
         self.allowed_commands = allowed_commands
@@ -196,6 +200,9 @@ class RealCommandExecutor:
     def run(self, args: Sequence[str]) -> CommandResult:
         """Run an explicitly allowed command with shell disabled."""
         normalized_args = validate_argv(args)
+        pin = self._directory
+        if normalized_args[0] == "setfacl" and pin is None:
+            raise CommandNotAllowedError("setfacl requires a reviewed directory")
         if not self.enable_real_execution:
             raise RealExecutionDisabledError("real command execution is disabled")
         if normalized_args[0] not in self.allowed_commands:
@@ -212,9 +219,20 @@ class RealCommandExecutor:
         ):
             raise CommandNotAllowedError("Only non-forced, file-preserving deletion is allowed")
 
+        argv = list(normalized_args)
+        forwarded: tuple[int, ...] = ()
+        if pin and argv[0] in {"getfacl", "setfacl", "mkdir"}:
+            pin.check(argv[-1])
+            if argv[0] == "mkdir":
+                return CommandResult(normalized_args, 0, "", "", False)
+            argv[-1] = f"/proc/self/fd/{pin.fd}"
+            forwarded = (pin.fd,)
+            if argv[0] == "setfacl":
+                self.directory_write_started = True
         try:
             completed = subprocess.run(
-                list(normalized_args),
+                argv,
+                **({"pass_fds": forwarded} if forwarded else {}),
                 capture_output=True,
                 text=True,
                 timeout=self.timeout_seconds,
@@ -228,6 +246,9 @@ class RealCommandExecutor:
         except subprocess.TimeoutExpired as exc:
             raise CommandTimeoutError(normalized_args, self.timeout_seconds) from exc
 
+        if forwarded and pin:
+            pin.check(normalized_args[-1])
+            completed.stdout = completed.stdout.replace(argv[-1], pin.path)
         result = CommandResult(
             args=normalized_args,
             returncode=completed.returncode,
@@ -1486,3 +1507,159 @@ def transfer_probe(host: str, user: str, directory: str, *, control: bool) -> bo
                                                              b"bad permissions", b"error in libcrypto"))):
         return False
     raise RuntimeError("Indeterminate client observation")
+
+
+class _Handle(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint), ("kind", ctypes.c_int), ("value", ctypes.c_ubyte * 128)]
+
+
+def _object_id(fd: int) -> tuple[int, bytes]:
+    """Opaque generation-bearing identity. Mount IDs are local to the current walk."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    # Linux statfs magic is the first native long. Keep space for the full ABI.
+    stats = (ctypes.c_long * 64)()
+    if libc.fstatfs(fd, ctypes.byref(stats)) or stats[0] not in (0x58465342, 0xEF53):
+        raise ValueError("Use a qualified XFS or ext4 filesystem")
+    handle = _Handle(128)
+    mount = ctypes.c_int()
+    if libc.name_to_handle_at(fd, b"", ctypes.byref(handle), ctypes.byref(mount), 0x1000):
+        raise OSError(ctypes.get_errno(), "Directory handles unavailable")
+    # XFS and ext4 use exportfs inode + generation handles.
+    if (handle.kind, handle.size) not in ((1, 8), (0x81, 12)):
+        raise ValueError("Unsupported directory handle")
+    fs = os.fstatvfs(fd).f_fsid
+    if not fs:
+        raise ValueError("Missing filesystem identity")
+    return mount.value, struct.pack("!QII", fs, handle.kind, handle.size) + bytes(handle.value[:handle.size])
+
+
+@dataclass(frozen=True)
+class DirectoryPin:
+    root: str
+    path: str
+    fd: int
+    digest: str
+    missing: int
+
+    def check(self, path: str) -> None:
+        if path != self.path or self.missing:
+            raise ValueError("Directory scope changed")
+        with directory_walk(self.root, self.path) as current:
+            if current.missing or current.digest != self.digest or not os.path.samestat(
+                    os.fstat(self.fd), os.fstat(current.fd)):
+                raise ValueError("Directory identity changed. Inspect before retrying")
+
+
+@contextmanager
+def directory_walk(root: str, path: str) -> Iterator[DirectoryPin]:
+    """Traverse without following links. Never pass a user pathname to an ACL writer."""
+    import pwd
+    trusted = pwd.getpwnam("sftpm-worker").pw_uid
+    base, target = PurePosixPath(root), PurePosixPath(path)
+    parts = target.relative_to(base).parts
+    if (base.anchor != "/" or base == PurePosixPath("/") or ".." in target.parts
+            or str(base) != root or str(target) != path or len(parts) < 2 or parts[0] != "data"):
+        raise ValueError("Expected a normalized managed folder below data")
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    with ExitStack() as stack:
+        fd = os.open("/", flags)
+        stack.callback(os.close, fd)
+        for part in base.parts[1:]:
+            fd = os.open(part, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+        info = os.fstat(fd)
+        if info.st_uid or info.st_mode & 0o022:
+            raise ValueError("Untrusted jail")
+        _, anchor = _object_id(fd)
+        digest = hashlib.sha256(b"directory-v1" + path.encode() + b"\x00" + anchor)
+        for index, part in enumerate(parts):
+            try:
+                fd = os.open(part, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if index == 0:
+                    raise ValueError("Missing managed data anchor") from None
+                yield DirectoryPin(root, path, fd, digest.hexdigest(), len(parts) - index)
+                return
+            stack.callback(os.close, fd)
+            mount, identity = _object_id(fd)
+            info = os.fstat(fd)
+            label = os.getxattr(f"/proc/self/fd/{fd}", "security.selinux").split(b":")[2]
+            if not index:
+                # systemd may bind-mount data as the only writable subtree.
+                boundary, owner = mount, info.st_uid
+                if owner != trusted or label != b"user_home_t" or info.st_mode & 0o022:
+                    raise ValueError("Untrusted data anchor")
+            elif mount != boundary or info.st_uid != owner or label != b"sftpm_managed_dir_t":
+                raise ValueError("Unprotected directory or unexpected mount. Operator review required")
+            digest.update(identity)
+        yield DirectoryPin(root, path, fd, digest.hexdigest(), 0)
+
+
+@contextmanager
+def reviewed_directory(executor: RealCommandExecutor, root: str, path: str,
+                       digest: str, missing: int, mode: int = 0o700) -> Iterator[DirectoryPin]:
+    if (not executor.enable_real_execution or executor._directory is not None
+            or getattr(executor, "root", None) != root or not confined_execution()
+            or not getattr(executor, "host", None)):
+        raise ValueError("Directory protection unavailable")
+    with ExitStack() as stack:
+        pin = stack.enter_context(directory_walk(root, path))
+        if (pin.digest, pin.missing) != (digest, missing):
+            raise ValueError("Directory changed since review")
+        if missing and "mkdir" not in executor.allowed_commands:
+            raise CommandNotAllowedError("Directory creation disabled")
+        for part in PurePosixPath(path).parts[-missing:] if missing else ():
+            if os.fstat(pin.fd).st_uid != os.geteuid():
+                raise ValueError("Untrusted directory owner")
+            if mode not in (0o700, 0o750):
+                raise ValueError("Unexpected directory mode")
+            executor.directory_write_started = True
+            os.mkdir(part, mode=mode, dir_fd=pin.fd)
+            child = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=pin.fd)
+            stack.callback(os.close, child)
+            next_pin = stack.enter_context(directory_walk(root, path))
+            if next_pin.missing != pin.missing - 1 or not os.path.samestat(os.fstat(child), os.fstat(next_pin.fd)):
+                raise ValueError("Directory changed during creation")
+            pin = next_pin
+            # Only the inventory services need traversal. Preserve inherited ACLs.
+            traversal = "u:sftpm-api:--x,u:sftpm-scheduler:--x"
+            if mode == 0o750:
+                traversal += ",g::r-x"
+            subprocess.run(["setfacl", "-m", traversal,
+                            f"/proc/self/fd/{child}"], pass_fds=(child,), shell=False,
+                           timeout=executor.timeout_seconds, capture_output=True, check=True)
+        pin.check(path)
+        executor._directory = pin
+        try:
+            yield pin
+            pin.check(path)
+        finally:
+            executor._directory = None
+
+
+def bootstrap_traversal(executor: CommandExecutor, root: HostRoot, *, data: bool) -> None:
+    """Installer only. No caller-supplied ACL, role, or customer directory."""
+    entries = ("u:sftpm-api:--x,u:sftpm-scheduler:--x" if data else
+               "u:sftpm-api:--x,u:sftpm-worker:--x,u:sftpm-scheduler:--x")
+    path = root.path + ("/data" if data else "")
+    if not isinstance(executor, RealCommandExecutor):
+        executor.run(("setfacl", "-m", entries, "--", path))
+        return
+    if (not executor.enable_real_execution or not executor.host_environment
+            or "setfacl" not in executor.allowed_commands or os.geteuid() != 0):
+        raise CommandNotAllowedError("Installer traversal only")
+    import pwd
+    owner = pwd.getpwnam("sftpm-worker").pw_uid if data else 0
+    protected_path(root.path, directory=True)
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != owner or stat.S_IMODE(info.st_mode) != (0o710 if data else 0o750):
+            raise PermissionError("Unexpected installation anchor")
+        subprocess.run(["/usr/bin/setfacl", "-m", entries, "--", f"/proc/self/fd/{fd}"],
+                       pass_fds=(fd,), check=True, shell=False, timeout=executor.timeout_seconds,
+                       capture_output=True, env={"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C"})
+        if not os.path.samestat(info, os.lstat(path)):
+            raise PermissionError("Installation anchor changed")
+    finally:
+        os.close(fd)

@@ -174,15 +174,7 @@ describe("M3.10 Admin UI MVP validation suite", () => {
     expect((await screen.findAllByText("Create managed Linux state")).length).toBeGreaterThan(0);
 
     await navigate(router, "/users/user-mvp-alpha/keys");
-    fireEvent.click(await screen.findByRole("button", { name: "Create inbound key" }));
-    const keyForm = await screen.findByRole("form", { name: "Create inbound authorized key" });
-    fireEvent.change(within(keyForm).getByLabelText("Label"), { target: { value: "MVP laptop" } });
-    fireEvent.change(within(keyForm).getByLabelText("Fingerprint"), { target: { value: "SHA256:mvp" } });
-    fireEvent.change(within(keyForm).getByLabelText("Public key"), {
-      target: { value: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMvpValidationPublicKey0001" }
-    });
-    fireEvent.click(within(keyForm).getByRole("button", { name: "Create inbound key" }));
-    expect(await screen.findByText("Created MVP laptop.")).toBeInTheDocument();
+    expect(await screen.findByText(/assigned end user enrolls/)).toBeInTheDocument();
 
     await navigate(router, "/readiness");
     expect(await screen.findByRole("link", { name: "mvp-alpha" })).toBeInTheDocument();

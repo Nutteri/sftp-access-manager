@@ -121,6 +121,9 @@ ACTION_CAPABILITIES = {
     ActionKind.DISABLE_USER: ExecutionCapability.USER_DISABLE,
     ActionKind.DELETE_USER: ExecutionCapability.USER_DELETE,
     ActionKind.CREATE_USER: ExecutionCapability.USER_CREATE,
+    # Use the existing confined disconnection path and the unprivileged ACL worker.
+    ActionKind.TERMINATE_SFTP_SESSIONS: ExecutionCapability.AUTHORIZED_KEYS_REMOVE,
+    ActionKind.VERIFY_GRANT_ACCESS: ExecutionCapability.ACL_REMOVE_ACCESS,
     ActionKind.REMOVE_ACL: ExecutionCapability.ACL_REMOVE_ACCESS,
     ActionKind.REMOVE_DEFAULT_ACL: ExecutionCapability.ACL_REMOVE_DEFAULT,
     ActionKind.SET_ACL: ExecutionCapability.ACL_MODIFY_ACCESS,

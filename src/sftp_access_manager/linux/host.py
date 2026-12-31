@@ -11,7 +11,7 @@ from sftp_access_manager.linux.executor import (
 from sftp_access_manager.linux.login import check_root_login, require_login
 from sftp_access_manager.linux.inventory import parse_passwd
 from sftp_access_manager.linux.runtime_labels import require_mapping, verify_label, verify_root
-from sftp_access_manager.linux.executor import confined_execution
+from sftp_access_manager.linux.executor import bootstrap_traversal, confined_execution
 from sftp_access_manager.linux.sshd import (
     HEADER, INCLUDE, MAIN, checked, reload_validated, render, revision, validate, verify_effective,
 )
@@ -57,7 +57,7 @@ def jail_access(executor: CommandExecutor, root: HostRoot, *, initialize: bool =
     command = ("getfacl", "-cp", "--", root.path)
     entries = set(checked(executor, command).strip().splitlines())
     if initialize and entries in (base, previous):
-        checked(executor, ("setfacl", "-m", "u:sftpm-api:--x,u:sftpm-worker:--x,u:sftpm-scheduler:--x", "--", root.path))
+        bootstrap_traversal(executor, root, data=False)
         entries = set(checked(executor, command).strip().splitlines())
     if entries != expected and (initialize or require_scheduler or entries != previous):
         raise ValueError("Unexpected chroot access or default ACL")
@@ -71,7 +71,7 @@ def prepare_data_parent(executor: CommandExecutor, root: HostRoot, *, create: bo
     jail_access(executor, root, require_scheduler=True)
     require_mapping(executor, path, "user_home_t")
     if data_parent_owner(root, gid, uid, create=create):
-        checked(executor, ("setfacl", "-m", "u:sftpm-api:--x,u:sftpm-scheduler:--x", "--", path))
+        bootstrap_traversal(executor, root, data=True)
         checked(executor, ("restorecon", path))
         data_parent_owner(root, gid, uid, create=False)
     entries = checked(executor, ("getfacl", "-cp", "--", path)).strip().splitlines()

@@ -131,7 +131,7 @@ def unpack(raw: bytes, expected: str) -> dict[str, bytes]:
                 raise Stop("Invalid release member")
             files[rel] = stream.read()
     inventory = json.loads(files["contents.json"])
-    if (inventory["version"] != "0.2.0rc11"
+    if (inventory["version"] != "0.2.0rc12"
             or inventory["sha256"] != {n: sha(v) for n, v in files.items() if n != "contents.json"}):
         raise Stop("Application inventory mismatch")
     return files

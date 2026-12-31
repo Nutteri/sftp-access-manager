@@ -114,7 +114,9 @@ function Incident({id}:{id:string}): ReactElement {
   const fresh=r.coverage==="fresh";
   const active=r.state!=="resolved";
   const health="/resource-health?resource_id="+encodeURIComponent(r.resource_id);
-  const manual=r.rule==="coverage"||!supportsPlan(r.property)||!fresh;
+  const needsProtection=r.property==="Directory identity"&&
+    !["review required","replacement","write outcome uncertain"].includes(evidence.evidence?.observed?.[0]??"");
+  const manual=r.rule==="coverage"||!supportsPlan(r.property)||!fresh||needsProtection;
   const inFlight=["awaiting_approval","executing","review_again","awaiting_verification"].includes(r.state);
   return <section className="page-stack incident">
     <div className="action-row"><Link to={"/findings?"+params}>← Findings</Link>

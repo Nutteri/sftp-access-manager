@@ -80,6 +80,9 @@ def transition(db: Session, actor: Principal, principal: Principal, action: Tran
                 if action == "delete":
                     grant.deleted_at = now()
         if action == "disable":
+            credential = db.get(PasswordCredential, principal.id)
+            if credential:
+                credential.login_guard = {k: v for k, v in credential.login_guard.items() if k not in ("lease", "ticket")}
             PrincipalRepository(db).disable(principal)
         else:
             if not principal.disabled_at:

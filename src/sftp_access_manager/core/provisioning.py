@@ -33,7 +33,7 @@ def lock_dependencies(db: Session, intent: Intent, rows: list[dict[str, Any]], d
                                 .where(Entitlement.target_id == target.id, Entitlement.deleted_at.is_(None),
                                        Entitlement.disabled_at.is_(None), Job.status != "succeeded").limit(1))
         if outstanding:
-            raise ValueError("Resolve the existing provisioning job before sharing this account")
+            raise ValueError("Resolve the existing provisioning job before assigning this account")
         roles.update(r.id for r in target.roles)
     if defaults.group:
         owner = RoleRepository(db).get_by_group(defaults.group)
@@ -111,7 +111,7 @@ def submit(service: Requests, inventory: ReadOnlyManagementService, identifier: 
                 if grant.folder_id not in checked:
                     assessment = inventory.verify_filesystem(db, target, grant.folder, actor.username)
                     if assessment.status != "compliant":
-                        raise ValueError("Reconcile inherited filesystem access before sharing this account")
+                        raise ValueError("Reconcile inherited filesystem access before assigning this account")
                     checked.add(grant.folder_id)
     if intent.new_person and password is not None:
         person = lifecycle.create_end_user(db, actor, intent.new_person, password, str(proposed["enrollment_policy"]),

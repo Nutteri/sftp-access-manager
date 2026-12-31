@@ -19,6 +19,12 @@ def require_parent(inventory: LinuxInventoryService, root: str, parent: str) -> 
             current /= component
             name = str(current)
             meta = inventory.filesystem(name)
+            if inventory.managed_host and name.startswith(root + "/data/"):
+                from sftp_access_manager.linux.executor import directory_walk
+                with directory_walk(root, name) as pin:
+                    if pin.missing:
+                        raise ValueError("Missing protected provisioning parent")
+                continue
             if (meta.path != name or meta.file_type != "directory" or meta.owner != FOLDER_IDENTITY
                     or meta.group != jail.group or meta.mode & 0o707 != 0o700 or meta.mode & 0o030 != 0o010):
                 raise ValueError("Prepare a worker-owned parent with customer traversal and no shared write access")

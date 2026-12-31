@@ -99,6 +99,8 @@ SUPPORTED_APPLY_ACTION_KINDS = frozenset(
         ActionKind.CREATE_GROUP,
         *STAGES,
         *REMOVALS,
+        ActionKind.TERMINATE_SFTP_SESSIONS,
+        ActionKind.VERIFY_GRANT_ACCESS,
         ActionKind.CREATE_USER,
         ActionKind.ADD_GROUP_MEMBERSHIP,
         ActionKind.ADD_USER_TO_GROUP,
@@ -173,6 +175,7 @@ def planned_action_hash(
     payload = {
         "kind": action.kind.value,
         "description": action.description,
+        **({"directory_review": action.directory_review} if action.directory_review is not None else {}),
         "parameters": normalize_hash_value(action.parameters),
         "destructive": action.destructive,
         "requires_approval": action.requires_approval,
@@ -216,6 +219,7 @@ def serialize_planned_action(action: PlannedAction) -> dict[str, object]:
     return {
         "kind": action.kind.value,
         "description": action.description,
+        **({"directory_review": action.directory_review} if action.directory_review is not None else {}),
         "parameters": action.parameters,
         "destructive": action.destructive,
         "requires_approval": action.requires_approval,
@@ -224,6 +228,9 @@ def serialize_planned_action(action: PlannedAction) -> dict[str, object]:
 
 def deserialize_planned_action(data: dict[str, object]) -> PlannedAction:
     """Deserialize one durable planned action."""
+    review = data.get("directory_review")
+    if review is not None and not isinstance(review, str):
+        raise ValueError("Invalid directory review")
     kind = data.get("kind")
     description = data.get("description")
     parameters = data.get("parameters", {})
@@ -241,6 +248,7 @@ def deserialize_planned_action(data: dict[str, object]) -> PlannedAction:
         raise ValueError("planned action approval flag must be a boolean")
     return PlannedAction(
         kind=ActionKind(kind),
+        directory_review=review,
         description=description,
         parameters=parameters,
         destructive=destructive,
@@ -316,10 +324,18 @@ class ApplyService:
         """Persist planned actions for durable approval and apply tracking."""
         self._ensure_shared_audit_transaction(repository)
         records: list[JobAction] = []
+        from sftp_access_manager.core.directory_review import CREATE, prepare
+        creating: set[str] = set()
         for index, action in enumerate(plan.actions):
             canonical_kind = canonical_action_kind(action)
             review_metadata = review_metadata_for_action(action, managed_roots=self.managed_roots)
             validate_persistent_action(action, review_metadata=review_metadata, managed_roots=self.managed_roots)
+            if review_metadata.managed_root:
+                path = action.parameters.get("path")
+                action = prepare(repository.session, review_metadata.managed_root, action,
+                                 after_create=path in creating if isinstance(path, str) else False)
+                if action.kind in CREATE and isinstance(path, str):
+                    creating.add(path)
             records.append(
                 repository.create(
                     job_id=job_id,
@@ -463,6 +479,8 @@ class ApplyService:
                 try:
                     from sftp_access_manager.core.review_authority import verify
                     verify(repository.session, linked, job_action)
+                    from sftp_access_manager.core.grant_cutoff import recheck
+                    recheck(repository.session, linked, job_action, action, self.executor)
                     check_repair(repository.session, linked, job_action)
                 except (ValueError, KeyError, TypeError):
                     refusal = "Review current authority, scope and evidence"
@@ -521,83 +539,96 @@ class ApplyService:
         if self.audit is not None:
             self.audit.apply_started(actor=actor, action_hash=current_hash, action_kind=canonical_kind.value)
         try:
-            if self.host_root:
-                from sftp_access_manager.linux.host_accounts import account, check_role
-                if canonical_kind in (ActionKind.CREATE_GROUP, ActionKind.ADD_GROUP_MEMBERSHIP,
-                                      ActionKind.REMOVE_USER_FROM_GROUP):
-                    check_role(self.executor, group_parameter(action), creating=canonical_kind == ActionKind.CREATE_GROUP)
-                if action.kind in STAGES or canonical_kind in (ActionKind.ADD_GROUP_MEMBERSHIP,
-                                                               ActionKind.REMOVE_USER_FROM_GROUP):
-                    existing = account(self.executor, self.host_root, required_parameter(action, "username"))
-                    if not existing and action.kind not in STAGES:
-                        raise ValueError("Missing local account")
-                    if existing and canonical_kind is ActionKind.ADD_GROUP_MEMBERSHIP and "review_scopes" in action.parameters:
-                        if existing.uid != action.parameters["uid"]:
-                            raise ValueError("Managed UID changed after review")
-                        check_role(self.executor, group_parameter(action), creating=False,
-                                   expected_gid=action.parameters["gid"])
-                    if existing and canonical_kind is ActionKind.REMOVE_USER_FROM_GROUP:
-                        disabled = repository.lifecycle_action(existing.username, ActionKind.DISABLE_USER.value)
-                        if disabled:
-                            from sftp_access_manager.linux.executor import AccountExpiryReader
-                            group = group_parameter(action)
-                            pinned = RoleRepository(repository.session).get_by_group(group)
-                            if (not pinned or pinned.managed_gid is None
-                                    or disabled.action["parameters"].get("uid") != existing.uid
-                                    or not isinstance(self.executor, AccountExpiryReader)
-                                    or self.executor.account_expiry_days(existing.username) != 1):
-                                raise ValueError("Verify disabled account and group identity before cleanup")
-                            check_role(self.executor, group, creating=False, expected_gid=pinned.managed_gid)
-            if action.kind is ActionKind.RETIRE_FOLDER:
-                from sftp_access_manager.core.folder_lifecycle import retire
-                if not self.audit:
-                    raise ValueError("Folder retirement requires auditing")
-                retire(repository.session, action, job_action, self.managed_roots)
-                result = None
-            elif action.kind is ActionKind.DELETE_GROUP:
-                from sftp_access_manager.core.role_lifecycle import retiring_role
-                from sftp_access_manager.linux.group_retirement import retire_group
-                if not self.host_root or not self.audit:
-                    raise ValueError("Group retirement requires the audited managed host helper")
-                retiring = retiring_role(repository.session, action, job_action, self.host_root.path)
-                retire_group(self.executor, retiring.linux_group, retiring.managed_gid, root=self.host_root)
-                retiring.retired = True
-                job_action.lifecycle_closed = True
-                result = None
-            elif action.kind in REMOVALS:
-                assert self.audit is not None
-                result = apply_removal(action, self.executor, self.managed_roots, actor, self.audit, current_hash)
-            elif action.kind in STAGES:
-                cleanup = self.execution_policy.decide(ExecutionCapability.GROUP_MEMBERSHIP_REMOVE).allowed
-                apply_deprovision(action, self.executor, host_root=self.host_root, actor=actor,
-                                  audit=self.audit, cleanup=cleanup)
-                if self.audit and (action.parameters.get("defer_memberships") or
-                                   (action.parameters.get("remove_groups") and not cleanup)):
-                    self.audit.log(actor=actor, action="membership_cleanup_deferred", target_type="user",
-                                   target_id=action.parameters["user_id"], result="review_required")
-                result = None
-            elif self.host_root and canonical_kind is ActionKind.CREATE_GROUP:
-                from sftp_access_manager.linux.gid_reservations import allocate
-                from sftp_access_manager.linux.group_retirement import lookup
-                roles = RoleRepository(repository.session)
-                group = group_parameter(action)
-                candidate = roles.get_by_group(group)
-                role = roles.lock(candidate.id) if candidate else None
-                if not role or not role.enabled or role.linux_group != group or role.managed_gid is not None:
-                    raise ValueError("Cannot establish new group ownership")
-                gid = allocate(self.executor, roles.reserved_gids())
-                result = ensure_group(group, executor=self.executor, actor=actor, audit=self.audit, gid=gid)
-                if not result.created or lookup(self.executor, group) != gid:
-                    raise ValueError("Cannot verify created group ownership")
-                role.managed_gid = gid
-            else:
-                result = self._dispatch(action, actor=actor)
-                if action.kind in (ActionKind.SYNC_AUTHORIZED_KEYS, ActionKind.REMOVE_AUTHORIZED_KEY):
-                    from sftp_access_manager.database.models import Job
-                    job = repository.session.get(Job, job_action.job_id)
-                    if job and job.payload.get("operation") == "portal_key":
-                        from sftp_access_manager.linux.authorized_keys import verify_personal_key
-                        verify_personal_key(result.path, action.parameters, executor=self.executor)
+            from sftp_access_manager.core.directory_review import execution
+            with execution(repository.session, job_action, action, self.executor, automatic):
+                if self.host_root:
+                    from sftp_access_manager.linux.host_accounts import account, check_role
+                    if canonical_kind in (ActionKind.CREATE_GROUP, ActionKind.ADD_GROUP_MEMBERSHIP,
+                                          ActionKind.REMOVE_USER_FROM_GROUP):
+                        check_role(self.executor, group_parameter(action), creating=canonical_kind == ActionKind.CREATE_GROUP)
+                    if action.kind in STAGES or canonical_kind in (ActionKind.ADD_GROUP_MEMBERSHIP,
+                                                                   ActionKind.REMOVE_USER_FROM_GROUP):
+                        existing = account(self.executor, self.host_root, required_parameter(action, "username"))
+                        if not existing and action.kind not in STAGES:
+                            raise ValueError("Missing local account")
+                        if existing and canonical_kind is ActionKind.ADD_GROUP_MEMBERSHIP and "review_scopes" in action.parameters:
+                            if existing.uid != action.parameters["uid"]:
+                                raise ValueError("Managed UID changed after review")
+                            check_role(self.executor, group_parameter(action), creating=False,
+                                       expected_gid=action.parameters["gid"])
+                        if existing and canonical_kind is ActionKind.REMOVE_USER_FROM_GROUP:
+                            disabled = repository.lifecycle_action(existing.username, ActionKind.DISABLE_USER.value)
+                            if disabled:
+                                from sftp_access_manager.linux.executor import AccountExpiryReader
+                                group = group_parameter(action)
+                                pinned = RoleRepository(repository.session).get_by_group(group)
+                                if (not pinned or pinned.managed_gid is None
+                                        or disabled.action["parameters"].get("uid") != existing.uid
+                                        or not isinstance(self.executor, AccountExpiryReader)
+                                        or self.executor.account_expiry_days(existing.username) != 1):
+                                    raise ValueError("Verify disabled account and group identity before cleanup")
+                                check_role(self.executor, group, creating=False, expected_gid=pinned.managed_gid)
+                if action.kind is ActionKind.RETIRE_FOLDER:
+                    from sftp_access_manager.core.folder_lifecycle import retire
+                    if not self.audit:
+                        raise ValueError("Folder retirement requires auditing")
+                    retire(repository.session, action, job_action, self.managed_roots)
+                    result = None
+                elif action.kind is ActionKind.DELETE_GROUP:
+                    from sftp_access_manager.core.role_lifecycle import retiring_role
+                    from sftp_access_manager.linux.group_retirement import retire_group
+                    if not self.host_root or not self.audit:
+                        raise ValueError("Group retirement requires the audited managed host helper")
+                    retiring = retiring_role(repository.session, action, job_action, self.host_root.path)
+                    retire_group(self.executor, retiring.linux_group, retiring.managed_gid, root=self.host_root)
+                    retiring.retired = True
+                    if not repository.session.info.get("protected_execution"):
+                        job_action.lifecycle_closed = True
+                    result = None
+                elif action.kind in (ActionKind.TERMINATE_SFTP_SESSIONS, ActionKind.VERIFY_GRANT_ACCESS):
+                    from sftp_access_manager.core.grant_cutoff import execute
+                    if not self.audit or not repository.session.info.get("root_id") or not linked:
+                        raise ValueError("Missing audited withdrawal job")
+                    execute(repository.session, linked, job_action, action, self.executor, self.host_root, actor)
+                    self.audit.log(actor=actor, action=action.kind.value, target_type="job_action",
+                                   target_id=job_action.id, result="verified",
+                                   metadata={"job_id": linked.id, "user_id": action.parameters.get("user_id"),
+                                             "folder_id": action.parameters["folder_id"]})
+                    result = None
+                elif action.kind in REMOVALS:
+                    assert self.audit is not None
+                    result = apply_removal(action, self.executor, self.managed_roots, actor, self.audit, current_hash)
+                elif action.kind in STAGES:
+                    cleanup = self.execution_policy.decide(ExecutionCapability.GROUP_MEMBERSHIP_REMOVE).allowed
+                    apply_deprovision(action, self.executor, host_root=self.host_root, actor=actor,
+                                      audit=self.audit, cleanup=cleanup)
+                    if self.audit and (action.parameters.get("defer_memberships") or
+                                       (action.parameters.get("remove_groups") and not cleanup)):
+                        self.audit.log(actor=actor, action="membership_cleanup_deferred", target_type="user",
+                                       target_id=action.parameters["user_id"], result="review_required")
+                    result = None
+                elif self.host_root and canonical_kind is ActionKind.CREATE_GROUP:
+                    from sftp_access_manager.linux.gid_reservations import allocate
+                    from sftp_access_manager.linux.group_retirement import lookup
+                    roles = RoleRepository(repository.session)
+                    group = group_parameter(action)
+                    candidate = roles.get_by_group(group)
+                    role = roles.lock(candidate.id) if candidate else None
+                    if not role or not role.enabled or role.linux_group != group or role.managed_gid is not None:
+                        raise ValueError("Cannot establish new group ownership")
+                    gid = allocate(self.executor, roles.reserved_gids())
+                    result = ensure_group(group, executor=self.executor, actor=actor, audit=self.audit, gid=gid)
+                    if not result.created or lookup(self.executor, group) != gid:
+                        raise ValueError("Cannot verify created group ownership")
+                    role.managed_gid = gid
+                else:
+                    result = self._dispatch(action, actor=actor)
+                    if action.kind in (ActionKind.SYNC_AUTHORIZED_KEYS, ActionKind.REMOVE_AUTHORIZED_KEY):
+                        from sftp_access_manager.database.models import Job
+                        job = repository.session.get(Job, job_action.job_id)
+                        if job and job.payload.get("operation") == "portal_key":
+                            from sftp_access_manager.linux.authorized_keys import verify_personal_key
+                            verify_personal_key(result.path, action.parameters, executor=self.executor)
         except Exception as exc:
             repository.mark_failed(job_action, actor=actor, failed_at=datetime.now(UTC), error=str(exc))
             if self.audit is not None:
@@ -629,9 +660,10 @@ class ApplyService:
                     user.suspended = False
                     for kind in (ActionKind.DISABLE_USER, ActionKind.SUSPEND_USER):
                         restriction = repository.lifecycle_action(user.username, kind.value)
-                        if restriction is not None:
+                        if restriction is not None and not repository.session.info.get("protected_execution"):
                             restriction.lifecycle_closed = True
-                job_action.lifecycle_closed = True
+                if not repository.session.info.get("protected_execution"):
+                    job_action.lifecycle_closed = True
             else:
                 user.suspended = action.kind is ActionKind.SUSPEND_USER
                 users.update(user, enabled=False)

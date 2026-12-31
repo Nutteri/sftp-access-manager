@@ -17,7 +17,7 @@ export function Review({plan, intent, submitted = false}: {plan: Plan; intent: I
       <p>{intent.entitlement_expires_at ? "Access until " + new Date(intent.entitlement_expires_at).toLocaleString() : "Ongoing access"}</p></div>
     {plan.warnings.map(w => <p className="notice" key={w}>{w}</p>)}
     {!plan.create_target && <section>
-      <strong>Other end users affected · {plan.existing_end_users}</strong>
+      <strong>Dedicated to one end user</strong>
       {Object.entries(plan.inherited).map(([path,permission]) => <p key={path}>Inherited · {path} · {rights[permission]}</p>)}
     </section>}
     {plan.access.map(g => <section key={g.path} className="grant-row">

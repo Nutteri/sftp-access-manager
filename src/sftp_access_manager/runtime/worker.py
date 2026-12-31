@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sftp_access_manager.core.execution_policy import ACTION_CAPABILITIES
 from sftp_access_manager.database.connection import build_engine_from_settings, validate_database_startup
+from sftp_access_manager.database import execution
 from sftp_access_manager.database.models import WorkerSlot
 from sftp_access_manager.identity.boundary import bind_worker
 from sftp_access_manager.linux.executor import service_credentials, validate_worker_mount
@@ -27,6 +28,7 @@ def build_worker(session: Session, profile: WorkerProfile) -> WorkerApplyService
     bind_worker(session, root)
     if not session.info.get("root_id") or session.info.get("root_path") != root:
         raise ValueError("Worker requires an installed root")
+    execution.protect(session)
     policy = profile.policy()
     local = policy.allowed_capabilities
     if profile.managed_host:
@@ -64,7 +66,10 @@ def run(factory: sessionmaker[Session], profile: WorkerProfile, stop: Event, *, 
         build_worker(session, profile)
         slot = lock_slot(session, instance)
         if slot and not slot.token and slot.instance == instance:
-            slot.state, slot.heartbeat_at = "stopped", clock(session)
+            if session.info.get("protected_execution"):
+                execution.idle(session, instance, "stopped")
+            else:
+                slot.state, slot.heartbeat_at = "stopped", clock(session)
     return 0
 
 

@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
 from sftp_access_manager.core.expiry_policy import KINDS
+from sftp_access_manager.database import execution
 from sftp_access_manager.database.models import Job, JobAction, WorkerSlot
 from sftp_access_manager.worker.apply import WorkerApplyService
 
@@ -27,6 +28,9 @@ def lock_slot(db: Session, instance: str, *, wait: bool = False) -> WorkerSlot |
     root = db.info["root_id"]
     query = select(WorkerSlot).where(WorkerSlot.root_id == root)
     if db.scalar(select(WorkerSlot.root_id).where(WorkerSlot.root_id == root)) is None:
+        if db.info.get("protected_execution"):
+            execution.idle(db, instance, "idle")
+            return db.scalar(query.with_for_update(skip_locked=not wait))
         db.execute(insert(WorkerSlot).values(
             root_id=root, instance=instance, heartbeat_at=clock(db), state="idle"
         ).on_conflict_do_nothing(index_elements=["root_id"]))
@@ -35,6 +39,17 @@ def lock_slot(db: Session, instance: str, *, wait: bool = False) -> WorkerSlot |
 
 def eligible(db: Session, action_id: str | None = None, *, enforce_expiry: bool = False) -> JobAction | None:
     earlier = aliased(JobAction)
+    sibling = aliased(Job)
+    peer = aliased(JobAction)
+    from sftp_access_manager.core.grant_cutoff import NAMES
+    # In a batch two roles can be the last sources of the same access.
+    # No account may reconnect between its cutoff and a sibling ACL write.
+    unfinished = exists(select(peer.id).join(sibling, sibling.id == peer.job_id).where(
+        sibling.root_id == Job.root_id, sibling.id != Job.id, sibling.status != "retired",
+        sibling.payload["batch_id"].as_string() == Job.payload["batch_id"].as_string(),
+        sibling.payload["folder_id"].as_string() == Job.payload["folder_id"].as_string(),
+        peer.action_kind.not_in(NAMES), peer.apply_status != "applied",
+    ).correlate(Job))
     allowed = and_(JobAction.approved.is_(True), JobAction.approved_at.is_not(None),
                    JobAction.approved_by.is_not(None), JobAction.apply_status == "approved")
     if enforce_expiry:
@@ -48,6 +63,7 @@ def eligible(db: Session, action_id: str | None = None, *, enforce_expiry: bool 
         Job.status.in_(("pending", "failed", "running")),
         Job.payload["managed_root"].as_string() == db.info["root_path"],
         (JobAction.managed_root.is_(None) | (JobAction.managed_root == db.info["root_path"])),
+        or_(JobAction.action_kind.not_in(NAMES), Job.payload["batch_id"].as_string().is_(None), ~unfinished),
         allowed, JobAction.approval_required.is_(True), JobAction.lifecycle_closed.is_(False),
         ~exists().where(earlier.job_id == Job.id, earlier.action_index < JobAction.action_index,
                         earlier.apply_status != "applied"),
@@ -57,12 +73,16 @@ def eligible(db: Session, action_id: str | None = None, *, enforce_expiry: bool 
     # Prefer revocations only among eligible actions. Never bypass claim or ordering guards.
     priority = case((and_(JobAction.canonical_action_kind == "remove_authorized_key",
                           JobAction.approved_by == "portal-removal-policy",
-                          Job.payload["personal_removal"].as_string().in_(("revocation", "rotation"))), 0), else_=1)
-    return db.scalar(query.order_by(priority, JobAction.approved_at.asc().nulls_first(), JobAction.id).limit(1)
+                          Job.payload["personal_removal"].as_string() == "revocation"), 0), else_=1)
+    return db.scalar(query.order_by(priority, func.coalesce(JobAction.approved_at, JobAction.created_at),
+                                    JobAction.id).limit(1)
                      .with_for_update(of=(Job, JobAction), skip_locked=action_id is None))
 
 
 def release(db: Session, slot: WorkerSlot, state: str) -> None:
+    if db.info.get("protected_execution"):
+        execution.release(db, slot)
+        return
     slot.token = slot.action_id = slot.action_hash = slot.claimed_at = None
     slot.state = state
     slot.heartbeat_at = clock(db)
@@ -70,6 +90,9 @@ def release(db: Session, slot: WorkerSlot, state: str) -> None:
 
 def summarize(db: Session, job: Job) -> None:
     db.flush()
+    if db.info.get("protected_execution"):
+        execution.summarize(db, job)
+        return
     statuses = dict(db.execute(select(JobAction.id, JobAction.apply_status)
                                .where(JobAction.job_id == job.id)).all())
     if any(value in {"failed", "refused"} for value in statuses.values()):
@@ -84,12 +107,13 @@ def summarize(db: Session, job: Job) -> None:
 def interrupt(worker: WorkerApplyService, slot: WorkerSlot, actor: str) -> None:
     """An unconfirmed host outcome must never be replayed automatically."""
     db = worker.session
+    db.info["execution_token"] = slot.token
     action = db.scalar(select(JobAction).where(JobAction.id == slot.action_id).with_for_update())
-    if action and action.apply_status in {"approved", "pending"}:
+    if action and action.apply_status in {"approved", "pending"} and execution.current(db, slot):
         job = db.get(Job, action.job_id, with_for_update=True)
         if (job and job.status in {"pending", "running", "failed"} and not job.dry_run
                 and not action.lifecycle_closed and job.root_id == db.info["root_id"]):
-            worker.actions.mark_failed(action, actor=actor, failed_at=clock(db),
+            worker.actions.mark_failed(action, actor=actor, failed_at=clock(db), interrupted=True,
                 error="Interrupted execution. The host may have changed even with zero recorded attempts. "
                       "Verify the target before deciding whether to retire or retry.")
             summarize(db, job)
@@ -118,19 +142,24 @@ def claim_one(worker: WorkerApplyService, instance: str, timeout: int, *,
         if slot.claimed_at is not None and slot.claimed_at + timedelta(seconds=timeout) <= now:
             interrupt(worker, slot, instance)
         return None
-    slot.instance, slot.heartbeat_at = instance, now
-    if not worker.apply.real_execution_enabled:
-        slot.state = "disabled"
-        return None
-    action = eligible(db, enforce_expiry=worker.apply.execution_policy.enforce_expiry)
+    enabled = worker.apply.real_execution_enabled
+    action = eligible(db, enforce_expiry=worker.apply.execution_policy.enforce_expiry) if enabled else None
     if not action:
-        slot.state = "idle"
+        phase = "idle" if enabled else "disabled"
+        if db.info.get("protected_execution"):
+            execution.idle(db, instance, phase)
+        else:
+            slot.instance, slot.heartbeat_at, slot.state = instance, now, phase
         return None
-    slot.token, slot.action_id = str(uuid4()), action.id
-    slot.action_hash, slot.claimed_at, slot.state = claim_digest(action), now, "claimed"
+    host = action.canonical_action_kind in host_kinds
+    if db.info.get("protected_execution"):
+        execution.reserve(db, slot, action, instance, claim_digest(action), host)
+    else:
+        slot.instance, slot.heartbeat_at = instance, now
+        slot.token, slot.action_id = str(uuid4()), action.id
+        slot.action_hash, slot.claimed_at = claim_digest(action), now
+        slot.state = "host_pending" if host else "claimed"
     worker.audit.log(actor=instance, action="worker_claimed", target_type="job_action",
                      target_id=action.id, result="claimed", metadata={"attempt": action.execution_attempts + 1})
-    if action.canonical_action_kind in host_kinds:
-        slot.state = "host_pending"
-        return None
-    return Claim(slot.token, action.id)
+    assert slot.token
+    return None if host else Claim(slot.token, action.id)

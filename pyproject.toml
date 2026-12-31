@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sftp-access-manager"
-version = "0.2.0rc11"
+version = "0.2.0rc12"
 description = "Policy-driven SFTP access management platform for Rocky/RHEL Linux systems."
 readme = "README.md"
 license = "Apache-2.0"

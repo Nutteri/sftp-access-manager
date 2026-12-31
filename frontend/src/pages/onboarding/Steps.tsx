@@ -50,7 +50,7 @@ export function Target({data, options, change}: Props): ReactElement {
           {options.targets.map(t => <option key={t.id} value={t.id}>{t.username}</option>)}
       </select>
     </label>
-    {data.target_id ? <p className="notice">The end user inherits this account’s existing access. New permissions also apply to everyone sharing the account.</p>
+    {data.target_id ? <p className="notice">The end user inherits this account’s existing access. Only unassigned accounts are available.</p>
       : <><p>A dedicated username will be suggested at review.</p>
         <details open={!!data.new_target}><summary>Customize account name</summary>
           <label><span>SFTP username</span><input value={data.new_target ?? ""} maxLength={32}
@@ -103,7 +103,7 @@ export function Folders({data, options, change}: Props): ReactElement {
           <input type="datetime-local" disabled={!!data.target_id && !row.expires_at} value={localTime(row.expires_at)}
             onChange={e => update(i,{expires_at:expiry(e.target.value),role_id:null})}/>
         </label>
-        {data.target_id && <p>Folder expiry requires a dedicated account.</p>}
+        {data.target_id && <p>Folder expiry requires a new account.</p>}
         {row.folder_id && !row.expires_at && <label><span>Access role</span>
           <select aria-label="Access role" value={row.role_id ?? ""} onChange={e => update(i,{role_id:e.target.value || null})}>
             <option value="">Automatic exact match or new role (default)</option>

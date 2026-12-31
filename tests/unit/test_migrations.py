@@ -45,8 +45,12 @@ def test_rbac_migration_chain_has_expected_head(tmp_path: Path) -> None:
     scripts = ScriptDirectory.from_config(config)
     head = scripts.get_current_head()
 
-    assert head == "0022_key_provisioning"
-    assert scripts.get_revision(head).down_revision == "0021_enrollment_revision"
+    assert head == "0026_execution_finality"
+    assert scripts.get_revision(head).down_revision == "0025_dedicated_target"
+    assert scripts.get_revision("0025_dedicated_target").down_revision == "0024_login_protection"
+    assert scripts.get_revision("0024_login_protection").down_revision == "0023_directory_identity"
+    assert scripts.get_revision("0023_directory_identity").down_revision == "0022_key_provisioning"
+    assert scripts.get_revision("0022_key_provisioning").down_revision == "0021_enrollment_revision"
     assert scripts.get_revision("0021_enrollment_revision").down_revision == "0020_findings"
     assert scripts.get_revision("0020_findings").down_revision == "0019_health"
     assert scripts.get_revision("0019_health").down_revision == "0018_resource_ownership"

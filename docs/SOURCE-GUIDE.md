@@ -1,6 +1,6 @@
 # Library source and replacement guide
 
-Applies to the Linux x86_64 application of SFTP Access Manager 0.2.0rc11 with Python 3.12. Obtain the source companion and notices companion from the same release as the application, at no additional charge. Verify the publisher signature and the companion digests and then use sha256sum -c SHA256SUMS in each extracted directory. Do not mix the companion files into the managed application's inventory.
+Applies to the Linux x86_64 application of SFTP Access Manager 0.2.0rc12 with Python 3.12. Obtain the source companion and notices companion from the same release as the application, at no additional charge. Verify the publisher signature and the companion digests and then use sha256sum -c SHA256SUMS in each extracted directory. Do not mix the companion files into the managed application's inventory.
 
 ## Source locations
 

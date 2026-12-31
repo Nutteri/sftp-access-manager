@@ -29,7 +29,7 @@ export function JobDecision({ job, action, actions }: {job: Job; action: JobActi
   const remaining = actions.filter(a => a.apply_status !== "applied");
   const account = remaining.some(a => ["suspend_user", "enable_user", "set_user_expiry", "disable_user", "delete_user"].includes(a.action_kind));
   const removal = remaining.some(a => ["remove_acl", "remove_default_acl"].includes(a.action_kind));
-  const canClose = !account && !removal;
+  const canClose = !job.payload.cutoff_policy && !account && !removal;
   const stale = job.status === "failed" || actions.some(a => ["applied","failed","refused"].includes(a.apply_status));
   return <>
     {last && <p>Last decision · {last.decision} by {last.actor} at {last.at} — {last.reason}</p>}

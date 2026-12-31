@@ -47,7 +47,12 @@ def verify_data(executor: CommandExecutor, root: HostRoot, path: str, *, creatin
         current /= part
         present = directory_present(str(current))
         if present:
-            verify_label(executor, str(current), "user_home_t")
+            if confined_execution() and len(current.relative_to(root.path).parts) > 1:
+                require_mapping(executor, str(current), "user_home_t")
+                if actual_label(str(current)).split(":")[1:] != ["object_r", "sftpm_managed_dir_t", "s0"]:
+                    raise ValueError("Missing protected directory label")
+            else:
+                verify_label(executor, str(current), "user_home_t")
         elif not creating:
             raise ValueError("Missing managed data directory")
         else:

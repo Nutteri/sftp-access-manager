@@ -183,19 +183,26 @@ def test_existing_account_and_exact_role_reuse(factory: sessionmaker[Session], i
         assert db.scalars(select(Role)).one().id == role["id"]
         assert db.scalars(select(Entitlement)).one().principal_id == person["id"]
 
-    # Sharing a fully reconciled account requires no new host actions.
-    monkeypatch.setattr(ReadOnlyManagementService, "get_inventory_groups",
-                        lambda self: (LinuxGroupInventory(HostRoot("/sftp/a").group, 1001, ()),
-                                      LinuxGroupInventory("sftp_shared_ro", 1500, ("shared",))))
+    # Neither a pending nor a completed assignment may be shared.
     path = draft(client, {"new_person":"reader2", "target_id":target["id"],
                           "access":[{"folder_id":folder["id"], "permission":"read"}]})
-    digest = client.post(path+"/preview",json={"version":1}).json()["digest"]
-    payload = {"version":1, "digest":digest, "password":TEMP}
-    assert client.post(path+"/submit", json=payload).status_code == 409
+    assert client.post(path+"/preview",json={"version":1}).status_code == 409
     with factory.begin() as db:
         db.scalars(select(Job)).one().status = "succeeded"
+    assert client.post(path+"/preview",json={"version":1}).status_code == 409
+
+    # A separate, unassigned account can inherit the same role after verification.
+    other = client.post("/users", json={"username":"reader_two"}).json()
+    assert client.post("/users/"+other["id"]+"/roles/"+role["id"], json={}).is_success
+    monkeypatch.setattr(ReadOnlyManagementService, "get_inventory_users",
+                        lambda self: (LinuxUserInventory("reader_two", 1011, 1001, "", "/", "/sbin/nologin"),))
+    monkeypatch.setattr(ReadOnlyManagementService, "get_inventory_groups",
+                        lambda self: (LinuxGroupInventory(HostRoot("/sftp/a").group, 1001, ()),
+                                      LinuxGroupInventory("sftp_shared_ro", 1500, ("reader_two",))))
+    path = draft(client, {"new_person":"reader2", "target_id":other["id"],
+                                    "access":[{"folder_id":folder["id"], "permission":"read"}]})
     digest = client.post(path+"/preview",json={"version":1}).json()["digest"]
-    payload["digest"] = digest
+    payload = {"version":1, "digest":digest, "password":TEMP}
     for status in ("indeterminate", "unexpected_access", "compliant"):
         monkeypatch.setattr(ReadOnlyManagementService, "verify_filesystem",
                             lambda *args, status=status: SimpleNamespace(status=status))

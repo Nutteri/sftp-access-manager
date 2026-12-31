@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 class Entitlement(RootOwned, IdMixin, TimestampMixin, Base):
     __tablename__ = "entitlements"
     __table_args__ = (
-        Index("uq_live_entitlement", "principal_id", "target_id", unique=True,
+        Index("uq_dedicated_target", "target_id", unique=True,
               postgresql_where=text("deleted_at IS NULL"), sqlite_where=text("deleted_at IS NULL")),
     )
     root_id: Mapped[str] = mapped_column(ForeignKey("managed_sftp_roots.id"), index=True)

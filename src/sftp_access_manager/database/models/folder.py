@@ -18,6 +18,9 @@ class Folder(RootOwned, IdMixin, TimestampMixin, Base):
     owner: Mapped[str] = mapped_column(String(32), nullable=False)
     group: Mapped[str] = mapped_column(String(32), nullable=False)
     mode: Mapped[int] = mapped_column(Integer, nullable=False)
+    directory_identity: Mapped[str | None] = mapped_column(String(64))
+    directory_uncertain: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    directory_creator: Mapped[str | None] = mapped_column(String(64))
     description: Mapped[str | None] = mapped_column(String(255))
 
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())

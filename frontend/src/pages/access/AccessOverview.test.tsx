@@ -29,7 +29,7 @@ it("distinguishes configured access from active access and links back to resourc
   expect(screen.getByRole("link",{name:"Provisioning job"})).toHaveAttribute("href","/jobs/job");
   expect(screen.getByRole("link",{name:"alice_sftp"})).toHaveAttribute("href","/users/user");
   expect(screen.getByRole("link",{name:"/data/invoices"})).toHaveAttribute("href","/folders/f");
-  expect(screen.getByText(/Shared/)).toBeInTheDocument();
+  expect(screen.getByText(/Assignment conflict/)).toBeInTheDocument();
   expect(screen.getByText("Manage end user")).toHaveAttribute("href","/people#person-p");
 });
 it("flags outstanding removal even after revocation",async () => {

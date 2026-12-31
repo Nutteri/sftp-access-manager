@@ -104,7 +104,13 @@ def test_fenced_handoff(factory: sessionmaker[Session], calls: list[str], monkey
     assert not calls
     with factory.begin() as db:
         assert host_agent.process(db, PROFILE) == "disabled"
-        assert host_agent.process(db, profile) == "applied"
+        assert host_agent.process(db, profile) == "idle"
+        token = host_agent.reserve_host(db, profile)
+        assert token
+    with factory.begin() as db:
+        assert host_agent.reserve_host(db, profile) is None
+        assert host_agent.process(db, profile, "other") == "idle"
+        assert host_agent.process(db, profile, token) == "applied"
     with factory.begin() as db:
         assert host_agent.process(db, profile) == "idle"
     assert calls == ["managed_a"]

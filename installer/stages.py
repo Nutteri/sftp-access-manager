@@ -1,4 +1,4 @@
-"""Delegate deployment to the reviewed RC11 operator commands."""
+"""Delegate deployment to the reviewed RC12 operator commands."""
 from __future__ import annotations
 
 import re

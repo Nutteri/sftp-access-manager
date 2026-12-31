@@ -12,7 +12,8 @@ from sftp_access_manager.core.apply import planned_action_hash
 from sftp_access_manager.core.drift import DriftItem
 from sftp_access_manager.core.findings import identity
 from sftp_access_manager.core.health import Comparison
-from sftp_access_manager.core.models import ActionPlan, PlannedAction
+from sftp_access_manager.core.directory_review import prepare
+from sftp_access_manager.core.models import ActionKind, ActionPlan, PlannedAction
 from sftp_access_manager.core.reconciler import planned_action_for_drift
 from sftp_access_manager.core.resource_health import resource_health
 from sftp_access_manager.database.models import AdministratorRoot, Finding, Job, JobAction, Principal, Role
@@ -70,6 +71,7 @@ class Proposal:
     digest: str
     subject: str
     impact: str
+    withdrawal: dict[str, object] | None = None
 
 
 def propose(db: Session, service: ReadOnlyManagementService, item: Finding) -> Proposal:
@@ -86,7 +88,15 @@ def propose(db: Session, service: ReadOnlyManagementService, item: Finding) -> P
     if role and row.property == "Group" and role.managed_gid is not None:
         raise ValueError("Investigate the reserved numeric group identity before restoring this group")
     actions: dict[str, PlannedAction] = {}
-    for drift in service.generate_drift_report().items:
+    if row.property == "Directory identity":
+        if not row.evidence or row.evidence.observed not in (("review required",), ("replacement",), ("write outcome uncertain",)):
+            raise ValueError("Restore directory protection or repair the missing directory first")
+        action = prepare(db, report.root, PlannedAction(ActionKind.CREATE_DIRECTORY,
+            "Confirm protected directory identity for " + row.name, {"path": row.name}, requires_approval=True))
+        if not (action.directory_review or "").startswith("confirm:"):
+            raise ValueError("Cannot verify the replacement")
+        actions[planned_action_hash(action)] = action
+    for drift in (() if actions else service.generate_drift_report().items):
         if not matches(row, drift, role.linux_group if role else None):
             continue
         if not drift.suggested_planned_action:
@@ -94,10 +104,14 @@ def propose(db: Session, service: ReadOnlyManagementService, item: Finding) -> P
         action = planned_action_for_drift(drift.suggested_planned_action)
         if not reviewable(action, report.root):
             raise ValueError("Action requires manual investigation")
+        action = prepare(db, report.root, action)
+        if (action.directory_review or "").startswith("blocked"):
+            raise ValueError("Verify the directory identity before requesting ACL changes")
         actions[planned_action_hash(action)] = action
     if not actions:
         raise ValueError("No supported repair. Inspect the resource and verify after manual correction")
     impact = {
+        "Directory identity": "Confirm the current protected directory as the managed folder. Review its contents and access first. No ACLs change.",
         "Directory": "Create the missing directory. No customer files are restored or deleted.",
         "Account": "Provision the managed account. Keys and role membership require separate verification.",
         "Group": "Create the managed group. Verify numeric identity and membership separately.",
@@ -105,9 +119,37 @@ def propose(db: Session, service: ReadOnlyManagementService, item: Finding) -> P
         "Default ACL": "Change inheritance for new entries. Existing descendants are unchanged.",
         "Access ACL": "Change directory access for role members. Existing handles may remain open.",
     }.get(row.property, "Change role membership and access to linked folders. Existing sessions may retain prior access.")
+    withdrawal: dict[str, object] = {}
+    if row.property == "Access ACL":
+        from sftp_access_manager.core import grant_cutoff
+        from sftp_access_manager.database.models import Folder
+        groups = {a.parameters.get("group") or a.parameters.get("target") for a in actions.values()}
+        if len(groups) != 1:
+            raise ValueError("Reconcile one role and folder at a time from Grants")
+        selected = db.scalar(select(Role).where(Role.linux_group == groups.pop(), Role.root_id == item.root_id))
+        folder = db.get(Folder, row.resource_id)
+        if not folder or not selected:
+            raise ValueError("Check the managed role and folder")
+        pending = grant_cutoff.outstanding(db, selected, folder)
+        if pending and (item.state != "awaiting_approval" or pending != latest(db, item)):
+            raise ValueError("Review outstanding withdrawal jobs first")
+        targets = grant_cutoff.drift_targets(db, service, selected, folder,
+                                           ActionPlan(actions=tuple(actions.values()), dry_run=True))
+        snapshot = grant_cutoff.policy(db, selected, folder)
+        withdrawal.update(role_id=selected.id, folder_id=folder.id, group=selected.linux_group,
+                          path=folder.path, operation="reconcile", cutoff_snapshot=snapshot)
+        impact = "Correct the managed access ACL. Existing descendant permissions are unchanged."
+        if targets:
+            from sftp_access_manager.core.grant_lifecycle import effective_permission
+            from sftp_access_manager.database.repositories import PermissionGrantRepository
+            withdrawal.update(cutoff_policy=snapshot, cutoff_targets=targets,
+                              effective_permission=effective_permission(PermissionGrantRepository(db), selected, folder))
+            impact += " Disconnect all sessions for " + ", ".join(str(t["username"]) for t in targets)
+            for step in grant_cutoff.steps(selected, folder, targets):
+                actions[planned_action_hash(step)] = step
     token = subject(row)
-    digest = sha256(json.dumps([item.root_id, item.id, token, list(actions), impact]).encode()).hexdigest()
-    return Proposal(tuple(actions.values()), digest, token, impact)
+    digest = sha256(json.dumps([item.root_id, item.id, token, list(actions), impact, withdrawal]).encode()).hexdigest()
+    return Proposal(tuple(actions.values()), digest, token, impact, withdrawal)
 
 
 def submit(db: Session, item: Finding, actor: Principal, plan: Proposal, reason: str) -> Job:
@@ -121,7 +163,7 @@ def submit(db: Session, item: Finding, actor: Principal, plan: Proposal, reason:
         raise ValueError("Outstanding action already exists. Review job " + pending)
     job, _ = persist_workflow_reconcile_job(db, managed_root=db.info["root_path"], actor=actor.username,
         plan=ActionPlan(actions=plan.actions, dry_run=True),
-        payload={"workflow": WORKFLOW, "finding_id": item.id, "finding_version": item.version,
+        payload={**(plan.withdrawal or {}), "workflow": WORKFLOW, "finding_id": item.id, "finding_version": item.version,
                  "requester_id": actor.id, "requester": actor.username, "reason": reason,
                  "digest": plan.digest, "subject": plan.subject, "impact": plan.impact, "hashes": hashes,
                  "steps": [a.description for a in plan.actions]})
@@ -159,6 +201,9 @@ def check_repair(db: Session, job: Job, record: JobAction) -> None:
         JobAction.job_id == job.id).order_by(JobAction.action_index)))
     if ordered != job.payload["hashes"]:
         raise ValueError("Repair action order changed")
+    from sftp_access_manager.core.grant_cutoff import NAMES
+    if job.payload.get("cutoff_policy") and record.action_kind in NAMES:
+        return  # The ordered ACL step has already corrected the original difference.
     report = resource_health(db, inventory(db, Settings()), False)
     row = next((r for r in report.checks if identity(r, "drift") == item.identity), None)
     if not row or row.coverage != "fresh" or not row.difference or subject(row) != job.payload["subject"]:

@@ -621,35 +621,46 @@ def test_real_ensure_group_acl_requires_acl_allowlist(tmp_path: Path, monkeypatc
         timeout: float,
         shell: bool,
         check: bool,
+        pass_fds: tuple[int, ...] = (),
     ) -> subprocess.CompletedProcess[str]:
+        if args[0] in ("setfacl", "getfacl"):
+            assert pass_fds == (13,) and args[-1] == "/proc/self/fd/13"
         calls.append(args)
+        if args[0] == "getfacl" and len(calls) == 5:
+            entry = ("default:group:sftp_customer_a_upload:r-x" if "-d" in calls[3]
+                     else "group:sftp_customer_a_upload:rwx")
+            return subprocess.CompletedProcess(args, 0, f"# file: /proc/self/fd/13\nuser::rwx\n{entry}\n", "")
         assert shell is False
         outputs = {
             ("stat", "-c", "%n", str(target)): f"{target}\n",
             ("getent", "group", "sftp_customer_a_upload"): "sftp_customer_a_upload:x:2000:\n",
-            ("getfacl", "--absolute-names", str(target)): f"# file: {target}\nuser::rwx\n",
-            ("setfacl", "-m", "g:sftp_customer_a_upload:rwx", str(target)): "",
+            ("getfacl", "--absolute-names", "/proc/self/fd/13"): f"# file: {target}\nuser::rwx\n",
+            ("setfacl", "-m", "g:sftp_customer_a_upload:rwx", "/proc/self/fd/13"): "",
         }
         command = tuple(args)
         assert command in outputs
         return subprocess.CompletedProcess(args=args, returncode=0, stdout=outputs[command], stderr="")
 
     monkeypatch.setattr(executor.subprocess, "run", fake_run)
+    from unittest.mock import Mock
+    real = RealCommandExecutor(enable_real_execution=True, allowed_commands=ACL_COMMAND_ALLOWLIST)
+    real._directory = Mock(fd=13, path=str(target))
     result = ensure_group_acl(
         str(target),
         "sftp_customer_a_upload",
         "rwx",
-        executor=RealCommandExecutor(enable_real_execution=True, allowed_commands=ACL_COMMAND_ALLOWLIST),
+        executor=real,
         managed_roots=[str(managed_root)],
     )
 
     assert result.changed is True
     assert result.already_matches is False
-    assert calls == [
+    assert calls[-1] == calls[2] and len(calls) == 5
+    assert calls[:4] == [
         ["stat", "-c", "%n", str(target)],
         ["getent", "group", "sftp_customer_a_upload"],
-        ["getfacl", "--absolute-names", str(target)],
-        ["setfacl", "-m", "g:sftp_customer_a_upload:rwx", str(target)],
+        ["getfacl", "--absolute-names", "/proc/self/fd/13"],
+        ["setfacl", "-m", "g:sftp_customer_a_upload:rwx", "/proc/self/fd/13"],
     ]
 
 
@@ -668,14 +679,21 @@ def test_real_ensure_group_default_acl_requires_acl_allowlist(tmp_path: Path, mo
         timeout: float,
         shell: bool,
         check: bool,
+        pass_fds: tuple[int, ...] = (),
     ) -> subprocess.CompletedProcess[str]:
+        if args[0] in ("setfacl", "getfacl"):
+            assert pass_fds == (13,) and args[-1] == "/proc/self/fd/13"
         calls.append(args)
+        if args[0] == "getfacl" and len(calls) == 5:
+            entry = ("default:group:sftp_customer_a_upload:r-x" if "-d" in calls[3]
+                     else "group:sftp_customer_a_upload:rwx")
+            return subprocess.CompletedProcess(args, 0, f"# file: /proc/self/fd/13\nuser::rwx\n{entry}\n", "")
         assert shell is False
         outputs = {
             ("stat", "-c", "%F", str(target)): "directory\n",
             ("getent", "group", "sftp_customer_a_upload"): "sftp_customer_a_upload:x:2000:\n",
-            ("getfacl", "--absolute-names", str(target)): f"# file: {target}\ndefault:group:sftp_customer_a_upload:r--\n",
-            ("setfacl", "-d", "-m", "g:sftp_customer_a_upload:r-x", str(target)): "",
+            ("getfacl", "--absolute-names", "/proc/self/fd/13"): f"# file: {target}\ndefault:group:sftp_customer_a_upload:r--\n",
+            ("setfacl", "-d", "-m", "g:sftp_customer_a_upload:r-x", "/proc/self/fd/13"): "",
         }
         command = tuple(args)
         assert command in outputs
@@ -683,22 +701,26 @@ def test_real_ensure_group_default_acl_requires_acl_allowlist(tmp_path: Path, mo
 
     monkeypatch.setattr(executor.subprocess, "run", fake_run)
     audit = MemoryAudit()
+    from unittest.mock import Mock
+    real = RealCommandExecutor(enable_real_execution=True, allowed_commands=ACL_COMMAND_ALLOWLIST)
+    real._directory = Mock(fd=13, path=str(target))
     result = ensure_group_default_acl(
         str(target),
         "sftp_customer_a_upload",
         "r-x",
-        executor=RealCommandExecutor(enable_real_execution=True, allowed_commands=ACL_COMMAND_ALLOWLIST),
+        executor=real,
         managed_roots=[str(managed_root)],
         actor="worker",
         audit=audit,
     )
 
     assert result.changed is True
-    assert calls == [
+    assert calls[-1] == calls[2] and len(calls) == 5
+    assert calls[:4] == [
         ["stat", "-c", "%F", str(target)],
         ["getent", "group", "sftp_customer_a_upload"],
-        ["getfacl", "--absolute-names", str(target)],
-        ["setfacl", "-d", "-m", "g:sftp_customer_a_upload:r-x", str(target)],
+        ["getfacl", "--absolute-names", "/proc/self/fd/13"],
+        ["setfacl", "-d", "-m", "g:sftp_customer_a_upload:r-x", "/proc/self/fd/13"],
     ]
     assert audit.events[-1]["result"] == "succeeded"
     assert audit.events[-1]["acl_kind"] == "default"

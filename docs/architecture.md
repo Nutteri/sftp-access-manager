@@ -1,6 +1,6 @@
 # SFTP Access Manager architecture
 
-**0.2.0rc11 · Single-host deployment**
+**0.2.0rc12 · Single-host deployment**
 
 ## Required control for managed resources
 

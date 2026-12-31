@@ -64,7 +64,7 @@ function JobView({jobId}:{jobId:string}):ReactElement {
   const approvalMutation = useMutation({
     mutationFn: ({ action, mode, reason }: { action: JobAction; mode: "approve" | "reapprove"; reason: string }) =>
       mode === "approve"
-        ? approveJobAction(apiClient, jobId, action.id, reason)
+        ? approveJobAction(apiClient, jobId, action.id, reason, cutoff ? submission?.plan : undefined)
         : reapproveJobAction(apiClient, jobId, action.id, reason),
     onError: async () => {
       setDialogState(null);
@@ -87,9 +87,11 @@ function JobView({jobId}:{jobId:string}):ReactElement {
   const job=jobQuery.data;
   const grouped=!!job&&untouched(job,actions);
   const closed=!job||job.dry_run||!["pending","failed"].includes(job.status);
+  const cutoff = Array.isArray(job?.payload.cutoff_targets)
+    ? job.payload.cutoff_targets.map(t => String(t.username)).join(", ") : "";
   const automatic=!!job?.payload.personal_removal;
   const controlled=closed||grouped||job?.payload.workflow==="finding_repair"||(automatic&&job?.status!=="failed");
-  const submission = jobQuery.data?.result.submission as {principal_id?:string} | undefined;
+  const submission = jobQuery.data?.result.submission as {principal_id?:string;plan?:string} | undefined;
   const mine = !!administratorId && submission?.principal_id === administratorId;
   const mayReview = !mine && administrativeRole !== "access_manager" && administrativeRole !== "read_only_auditor";
   const selectedAction = selectedActionId ? actions.find(action=>action.id===selectedActionId)
@@ -128,6 +130,9 @@ function JobView({jobId}:{jobId:string}):ReactElement {
             </div>
             <JobStatusBadge status={jobQuery.data.status} />
           </div>
+          {cutoff && <p role="note">One approval covers all pending steps for {String(job?.payload.path)}.
+            All transfers on these accounts will disconnect, including other folders: <strong>{cutoff}</strong>.
+            Keys remain valid for reconnecting.</p>}
           {!!jobQuery.data.payload.personal_removal && <p>
             Personal key {String(jobQuery.data.payload.personal_removal)} for <strong>{String(jobQuery.data.payload.username)}</strong>
             {" requested by "}{String(jobQuery.data.payload.requested_by)}. {jobQuery.data.status === "succeeded"
@@ -262,7 +267,7 @@ function JobView({jobId}:{jobId:string}):ReactElement {
       {feedback !== null ? <p role="status" className="success-message">{feedback}</p> : null}
       {approvalMutation.error !== null ? <ErrorPanel title="Approval failed" error={approvalMutation.error} /> : null}
       {dialogState && currentDialog ? (
-        <ApprovalDialog
+        <ApprovalDialog cutoff={cutoff}
           state={dialogState}
           isSubmitting={approvalMutation.isPending}
           onCancel={() => setDialogState(null)}
@@ -333,11 +338,13 @@ function ParameterList({ parameters }: { parameters: Record<string, unknown> }):
 }
 
 function ApprovalDialog({
+  cutoff,
   state,
   isSubmitting,
   onCancel,
   onConfirm
 }: {
+  cutoff: string;
   state: NonNullable<ApprovalDialogState>;
   isSubmitting: boolean;
   onCancel: () => void;
@@ -346,11 +353,12 @@ function ApprovalDialog({
   const [reason, setReason] = useState(
     ""
   );
-  const title = state.mode === "approve" ? "Approve this action?" : "Reapprove this action?";
+  const title = state.mode === "approve" ? (cutoff ? "Approve all pending withdrawal steps?" : "Approve this action?") : "Reapprove this action?";
   return (
     <Confirmation title={title} busy={isSubmitting} cancel={onCancel}>
       <div className="review-dialog">
         <p>Approved changes can run automatically.</p>
+        {cutoff && <p>Disconnect all sessions, including unrelated transfers, for {cutoff}.</p>}
         <p>{state.action.description}</p>
         <ScopeText action={state.action}/>
         <KeyFingerprints parameters={state.action.parameters}/>

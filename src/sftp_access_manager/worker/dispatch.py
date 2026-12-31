@@ -9,6 +9,7 @@ from sftp_access_manager.core.apply import (
 )
 from sftp_access_manager.core.models import ActionKind
 from sftp_access_manager.core.onboarding_guard import check_onboarding
+from sftp_access_manager.database import execution
 from sftp_access_manager.database.models import Folder, Job, JobAction, Role, User
 from sftp_access_manager.identity.boundary import bind_job
 from sftp_access_manager.rbac.action_scope import review_metadata_for_action
@@ -57,6 +58,7 @@ def dispatch(worker: WorkerApplyService, instance: str, claim: Claim, timeout: i
     if (not slot or slot.instance != instance or slot.token != claim.token
             or slot.action_id != claim.action_id):
         return "lost"
+    db.info["execution_token"] = slot.token
     # Match the API lock order before acquiring any job or target row locks.
     if db.get_bind().dialect.name == "postgresql":
         from sqlalchemy import text
@@ -66,7 +68,7 @@ def dispatch(worker: WorkerApplyService, instance: str, claim: Claim, timeout: i
         interrupt(worker, slot, instance)
         return "interrupted"
     record = eligible(db, claim.action_id, enforce_expiry=worker.apply.execution_policy.enforce_expiry)
-    if not record:
+    if not record or not execution.current(db, slot):
         worker.audit.log(actor=instance, action="worker_withdrawn", target_type="job_action",
                          target_id=claim.action_id, result="skipped")
         release(db, slot, "withdrawn")

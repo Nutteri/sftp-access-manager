@@ -31,6 +31,8 @@ class ActionKind(StrEnum):
     SET_DEFAULT_ACL = "set_default_acl"
     SYNC_AUTHORIZED_KEYS = "sync_authorized_keys"
     REMOVE_AUTHORIZED_KEY = "remove_authorized_key"
+    TERMINATE_SFTP_SESSIONS = "terminate_sftp_sessions"
+    VERIFY_GRANT_ACCESS = "verify_grant_access"
     REMOVE_ACL = "remove_acl"
     REMOVE_DEFAULT_ACL = "remove_default_acl"
     SET_SELINUX_CONTEXT = "set_selinux_context"
@@ -47,3 +49,4 @@ class PlannedAction:
     parameters: dict[str, Any] = field(default_factory=dict)
     destructive: bool = False
     requires_approval: bool = False
+    directory_review: str | None = None

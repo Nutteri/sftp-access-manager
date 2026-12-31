@@ -300,7 +300,7 @@ describe("operator user/readiness/workflow pages", () => {
     expect(await screen.findByText("Workflow totals")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Plan synchronization" })[0]);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create Job" }));
-    expect((await screen.findAllByText(/not authorized/i)).length).toBeGreaterThan(0);
+    expect(await screen.findAllByText(/connected resources.*root administrator/i)).not.toHaveLength(0);
 
     vi.restoreAllMocks();
     cleanup();
@@ -379,7 +379,7 @@ function mockOperatorFetch(
     }
     if (request.path === "/users/user-alice/workflow/reconcile-job" && request.method === "POST") {
       if (overrides.createSingleStatus === 403) {
-        return jsonResponse({ detail: "permission denied" }, 403);
+        return jsonResponse({ detail: "Reconciliation ownership required" }, 403);
       }
       return jsonResponse(workflowJobResult, 201);
     }

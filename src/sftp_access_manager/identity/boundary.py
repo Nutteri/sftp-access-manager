@@ -3,7 +3,7 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
 from sftp_access_manager.database.models import (
-    EndUserRoot, Entitlement, Folder, InboundAuthorizedKey, Job, JobAction, ManagedSftpRoot, PermissionGrant, Role, ServiceAccountIdentityKey, User,
+    EndUserRoot, Entitlement, Folder, InboundAuthorizedKey, Job, JobAction, ManagedSftpRoot, PermissionGrant, Principal, Role, ServiceAccountIdentityKey, User,
 )
 from sftp_access_manager.database.models.identity import RootOwned
 from sftp_access_manager.rbac.scopes import path_scope_contains
@@ -50,6 +50,13 @@ def bind_root(db: Session, root: ManagedSftpRoot) -> None:
                 raise BoundaryViolation("Folder outside selected root")
             if isinstance(record, Job) and record.payload.get("managed_root", path) != path:
                 raise BoundaryViolation("Job outside selected root")
+            if isinstance(record, Job) and record in session.new:
+                from sftp_access_manager.identity.reconciliation import WORKFLOWS, require_job_accounts
+                if record.payload.get("workflow") in WORKFLOWS:
+                    actor = session.info.get("review_actor")
+                    if not isinstance(actor, Principal):
+                        raise BoundaryViolation("Authenticated reconciliation requester required")
+                    require_job_accounts(session, actor, record)
             if isinstance(record, JobAction) and record.managed_root and record.managed_root != path:
                 raise BoundaryViolation("Action outside selected root")
             if isinstance(record, (User, Role, PermissionGrant, Entitlement, JobAction, InboundAuthorizedKey, ServiceAccountIdentityKey)):

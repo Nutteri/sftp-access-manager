@@ -637,50 +637,7 @@ describe("desired-state management pages", () => {
     expect(screen.getByLabelText("Inbound key detail")).toHaveTextContent("ssh-ed25519");
   });
 
-  it("inbound create form validates public key before submitting", async () => {
-    const calls: RequestCall[] = [];
-    mockDesiredStateFetch(calls);
-    renderRoute("/users/user-alice/keys");
-
-    fireEvent.click(await screen.findByRole("button", { name: "Create inbound key" }));
-    const form = await screen.findByRole("form", { name: "Create inbound authorized key" });
-    fireEvent.change(within(form).getByLabelText("Label"), { target: { value: "Empty key" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Create inbound key" }));
-
-    expect(await screen.findByText("Public key is required.")).toBeInTheDocument();
-    expect(calls.some((call) => call.path === "/users/user-alice/authorized-keys" && call.method === "POST")).toBe(false);
-  });
-
-  it("creates an inbound key and refreshes the list", async () => {
-    const calls: RequestCall[] = [];
-    mockDesiredStateFetch(calls);
-    renderRoute("/users/user-alice/keys");
-
-    fireEvent.click(await screen.findByRole("button", { name: "Create inbound key" }));
-    const form = await screen.findByRole("form", { name: "Create inbound authorized key" });
-    fireEvent.change(within(form).getByLabelText("Label"), { target: { value: "New laptop" } });
-    fireEvent.change(within(form).getByLabelText("Fingerprint"), { target: { value: "SHA256:new" } });
-    fireEvent.change(within(form).getByLabelText("Public key"), {
-      target: { value: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEnewkeymaterial1234567890" }
-    });
-    fireEvent.click(within(form).getByRole("button", { name: "Create inbound key" }));
-
-    await waitFor(() =>
-      expect(calls).toContainEqual({
-        path: "/users/user-alice/authorized-keys",
-        method: "POST",
-        body: {
-          label: "New laptop",
-          fingerprint: "SHA256:new",
-          public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEnewkeymaterial1234567890",
-          enabled: true
-        }
-      })
-    );
-    expect(await screen.findByText("Created New laptop.")).toBeInTheDocument();
-  });
-
-  it("disables and enables inbound keys with confirmation", async () => {
+  it("allows legacy key disable only and directs enrollment to the portal", async () => {
     const calls: RequestCall[] = [];
     mockDesiredStateFetch(calls);
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -695,14 +652,8 @@ describe("desired-state management pages", () => {
       })
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Enable" }));
-    await waitFor(() =>
-      expect(calls).toContainEqual({
-        path: "/users/user-alice/authorized-keys/inbound-key-disabled",
-        method: "PATCH",
-        body: { enabled: true }
-      })
-    );
+    expect(screen.queryByRole("button", { name: "Enable" })).toBeNull();
+    expect(screen.queryByText("Create inbound key")).toBeNull();
   });
 
   it("service identity page renders metadata without private key references", async () => {
@@ -765,16 +716,6 @@ describe("desired-state management pages", () => {
     renderRoute("/users/user-alice/keys");
     expect(await screen.findByText(/not authorized/i)).toBeInTheDocument();
 
-    cleanup();
-    mockDesiredStateFetch([], { inboundCreateStatus: 422 });
-    renderRoute("/users/user-alice/keys");
-    fireEvent.click(await screen.findByRole("button", { name: "Create inbound key" }));
-    const form = await screen.findByRole("form", { name: "Create inbound authorized key" });
-    fireEvent.change(within(form).getByLabelText("Label"), { target: { value: "Bad key" } });
-    fireEvent.change(within(form).getByLabelText("Fingerprint"), { target: { value: "SHA256:bad" } });
-    fireEvent.change(within(form).getByLabelText("Public key"), { target: { value: "ssh-ed25519 invalid" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Create inbound key" }));
-    expect(await screen.findByText("public key must be an SSH public key")).toBeInTheDocument();
   });
 });
 

@@ -28,3 +28,7 @@
 ;; The managed PAM account check verifies an exact /dev/null instance mask.
 (allow sshd_t systemd_unit_file_t (lnk_file (getattr read)))
 (allow sftpm_session_t self (netlink_audit_socket (create read write nlmsg_relay)))
+;; Session-owned content keeps its ordinary lifecycle. Managed entries cannot be moved.
+(allow sftpm_session_t sftpm_managed_dir_t (dir (search read getattr open write add_name remove_name)))
+(typetransition sftpm_session_t sftpm_managed_dir_t dir user_home_t)
+(typetransition sftpm_session_t sftpm_managed_dir_t file user_home_t)

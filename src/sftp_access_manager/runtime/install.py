@@ -146,6 +146,10 @@ def verify_logins(files: dict[str, Artifact], passwords: dict[str, str], roots: 
         try:
             validate_database_startup(engine, settings)
             with engine.connect() as connection:
+                if name == "worker":
+                    from sftp_access_manager.database.execution import protect
+                    with Session(connection) as worker_session:
+                        protect(worker_session)
                 if name == "worker" and retired is not None:
                     verify_retirement(connection, retired)
                 registered = set(connection.exec_driver_sql("SELECT path FROM managed_sftp_roots").scalars())

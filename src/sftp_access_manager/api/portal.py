@@ -32,12 +32,14 @@ class PublicKeyInput(Input):
 
 
 class ImportRequest(KeyRequest, PublicKeyInput):
-    pass
+    challenge: SecretStr = Field(default=SecretStr(""), max_length=128)
+    signature: SecretStr = Field(default=SecretStr(""), max_length=4096)
 
 
 class KeyPreview(BaseModel):
     algorithm: str
     fingerprint: str
+    challenge: str
 
 
 class Pickup(Input):
@@ -199,18 +201,21 @@ def register_portal(app: FastAPI) -> None:
                                   for e in events])
 
     @app.post("/api/portal/targets/{identifier}/keys/validate")
-    def validate_key(identifier: str, payload: PublicKeyInput, actor: Principal = Depends(portal_actor),
+    def validate_key(request: Request, identifier: str, payload: PublicKeyInput, actor: Principal = Depends(portal_actor),
                      db: Session = request_session) -> KeyPreview:
-        key = credentials.validate_import(db, owned(db, actor, identifier), payload.public_key.get_secret_value())
-        return KeyPreview(algorithm=key.algorithm, fingerprint=key.fingerprint)
+        from sftp_access_manager.identity.key_proof import challenge
+        key, context = credentials.validate_import(db, owned(db, actor, identifier), payload.public_key.get_secret_value())
+        return KeyPreview(algorithm=key.algorithm, fingerprint=key.fingerprint,
+                          challenge=challenge(request.state.login.digest, context))
 
     @app.post("/api/portal/targets/{identifier}/keys/import", status_code=201)
-    def import_key(identifier: str, payload: ImportRequest, actor: Principal = Depends(portal_actor),
+    def import_key(request: Request, identifier: str, payload: ImportRequest, actor: Principal = Depends(portal_actor),
                    db: Session = request_session) -> Account:
         grant = owned(db, actor, identifier)
         reauthenticate(db, actor, payload.password.get_secret_value())
         credentials.issue(db, grant, app.state.settings, payload.previous,
-                          public_key=payload.public_key.get_secret_value())
+                          public_key=payload.public_key.get_secret_value(), session_digest=request.state.login.digest,
+                          challenge=payload.challenge.get_secret_value(), signature=payload.signature.get_secret_value())
         result = account(db, grant, app.state.settings)
         db.commit()
         return result

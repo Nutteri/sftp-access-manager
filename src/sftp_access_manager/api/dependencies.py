@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session, SessionTransaction
 from sftp_access_manager.database.models import (
     DbPrincipalType, EndUserRoot, LoginSession, PasswordCredential, Principal,
 )
+from sftp_access_manager.identity.ownership import OwnershipDenied
+from sftp_access_manager.identity.reconciliation import record_denial
 from sftp_access_manager.identity.auth import IDLE, digest, now
 from sftp_access_manager.identity.boundary import bind_root
 from sftp_access_manager.identity.provisioning import roots_for
@@ -34,6 +36,16 @@ def get_session(request: Request) -> Iterator[Session]:
             yield session
             if hasattr(request.state, "login"):
                 session.commit()
+    except OwnershipDenied as error:
+        # The request session is closed and all operational writes have rolled back.
+        context = session.info.get("reconciliation_audit")
+        if context:
+            with request.app.state.session_factory() as audit:
+                event.listen(audit, "after_begin", _bound_lock_wait)
+                record_denial(audit, *context)
+                audit.commit()
+            raise HTTPException(403, "Reconciliation ownership required") from error
+        raise
     except OperationalError as error:
         if getattr(error.orig, "sqlstate", None) not in {"55P03", "40P01", "40001"}:
             raise
@@ -104,7 +116,8 @@ def get_current_principal(request: Request, actor: Principal = Depends(authentic
         from sftp_access_manager.core.audit_snapshot import capture_changes
         capture(session, actor)
         capture_changes(session, actor)
-        session.info["review_actor"] = actor
+        if request.scope["route"].name == "create_user_workflow_reconcile_job":
+            session.info["reconciliation_audit"] = (root.id, actor.username, actor.id, "user_reconcile", 1)
         bind_ownership(session, actor, request.headers.get("X-SFTP-Team"), request.path_params,
                        request.url.path.endswith(("/jobs/plan", "/jobs/preview-apply")))
     return actor

@@ -13,7 +13,10 @@ from sqlalchemy.orm import Session
 from sftp_access_manager.api.dependencies import COOKIE, authenticated, csrf, request_session, superuser
 from sftp_access_manager.database.models import DbPrincipalType, PasswordCredential, Principal
 from sftp_access_manager.database.repositories import PrincipalRepository
-from sftp_access_manager.identity.auth import audit, authenticate, invalidate, matches, set_password
+from sftp_access_manager.identity.auth import audit, authenticate, invalidate, matches, set_password, now, reset_login
+from sftp_access_manager.identity.protection import restrictions, totals
+from sftp_access_manager.database.models.identity import LoginDenials
+from sftp_access_manager.database.models import AuditEvent
 from sftp_access_manager.identity.boundary import BoundaryViolation
 from sftp_access_manager.identity.delegation import Grant, StaleDelegation, snapshot
 from sftp_access_manager.database.models.ownership import Team
@@ -22,6 +25,18 @@ from sftp_access_manager.identity.provisioning import delegate, roots_for
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class ResetRestrictions(Input):
+    reason: str = Field(min_length=1, max_length=512, pattern=r"^[^\x00-\x1f\x7f]+$")
+
+
+def unlock(db: Session, actor: Principal, person: Principal, payload: ResetRestrictions) -> None:
+    try:
+        reset_login(db, actor, person, payload.reason)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    db.commit()
 
 
 class Login(Input):
@@ -65,6 +80,8 @@ class RootInfo(BaseModel):
 
 
 class Profile(BaseModel):
+    restrictions: dict[str, str] = {}
+    last_login: str | None = None
     id: str
     username: str
     principal_type: str
@@ -87,7 +104,9 @@ def profile(db: Session, actor: Principal, restricted: bool = False) -> Profile:
     if not restricted and actor.principal_type == DbPrincipalType.SUPERUSER:
         for team in db.scalars(select(Team).order_by(Team.name)):
             teams.setdefault(team.root_id, {})[team.id] = team.name
-    return Profile(assignments=[Assignment.model_validate(g, from_attributes=True) for g in grants],
+    return Profile(restrictions=restrictions(db.get(PasswordCredential, actor.id), now()),
+                   last_login=actor.last_login_at.isoformat() + "Z" if actor.last_login_at else None,
+                   assignments=[Assignment.model_validate(g, from_attributes=True) for g in grants],
                    version=version, teams=teams, id=actor.id, username=actor.username, principal_type=actor.principal_type.value,
                    is_active=actor.is_active, roots=[] if restricted else [
                        RootInfo(id=root.id, path=root.path) for root in roots_for(db, actor)])
@@ -126,7 +145,8 @@ def register_identity(app: FastAPI) -> None:
     def login(payload: Login, request: Request, response: Response, db: Session = request_session) -> SessionInfo:
         if request.headers.get("X-SFTP-Login") != "1":
             raise HTTPException(403, "Login header required")
-        result = authenticate(db, payload.username, payload.password.get_secret_value(), payload.plane)
+        result = authenticate(db, payload.username, payload.password.get_secret_value(), payload.plane,
+                              request.client.host if request.client else "local")
         if not result:
             raise HTTPException(401, "Invalid sign-in")
         actor, token = result
@@ -163,6 +183,21 @@ def register_identity(app: FastAPI) -> None:
         audit(db, actor, "password_change", actor)
         db.commit()
         response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
+
+    @app.get("/identity/login-evidence")
+    def login_evidence(actor: Principal = Depends(superuser), db: Session = request_session) -> dict[str, object]:
+        # Hold both windows through the history read so rollover cannot hide or duplicate a count.
+        current = [totals(row) for row in db.scalars(select(LoginDenials).order_by(LoginDenials.plane)
+                   .with_for_update(read=True)) if row.invalid or row.restricted or row.capacity]
+        previous = db.scalars(select(AuditEvent).where(AuditEvent.action == "login_denials")
+                              .order_by(AuditEvent.timestamp.desc()).limit(192))
+        return {"current": current,
+                "completed": [event.details for event in previous]}
+
+    @app.post("/identity/administrators/{identifier}/reset-restrictions", status_code=204)
+    def unlock_admin(identifier: str, payload: ResetRestrictions, actor: Principal = Depends(superuser),
+                     db: Session = request_session) -> None:
+        unlock(db, actor, target(db, identifier), payload)
 
     @app.get("/identity/administrators")
     def administrators(actor: Principal = Depends(superuser), db: Session = request_session) -> list[Profile]:

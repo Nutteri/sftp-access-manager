@@ -61,7 +61,9 @@ class ScopedWorkerExecutor(RealCommandExecutor):
         if command and command[0] == "cat":
             validate_authorized_keys_cat_command(command, managed_roots=(self.root,))
         if self.host and command and command[0] in {"mkdir", "setfacl"} and command[0] in self.allowed_commands:
-            verify_data(self.labels, self.host, command[-1], creating=command[0] == "mkdir")
+            if self._directory is None:
+                raise ValueError("Managed writes require directory review")
+            verify_data(self.labels, self.host, command[-1], creating=False)
             result = super().run(command)
             verify_data(self.labels, self.host, command[-1], creating=False)
             return result

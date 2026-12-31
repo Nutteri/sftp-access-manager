@@ -185,6 +185,12 @@ def ensure_group_acl(
             ) from exc
         raise
 
+    if getattr(executor, "_directory", None) is not None:
+        observed = current_acl_result(safe_path, executor=executor)
+        if observed.dry_run or observed.returncode or not group_acl_matches(
+                observed.stdout, group_name=validated_group_name, permissions=validated_permissions):
+            raise AclManagementError("ACL write outcome uncertain. Verify before retry")
+
     if audit is not None:
         audit.acl_update_executed(
             actor=actor,
@@ -271,6 +277,12 @@ def ensure_group_default_acl(
                 "run the worker with sufficient privileges. sudo is not supported yet."
             ) from exc
         raise
+
+    if getattr(executor, "_directory", None) is not None:
+        observed = current_acl_result(safe_path, executor=executor)
+        if observed.dry_run or observed.returncode or not group_default_acl_matches(
+                observed.stdout, group_name=validated_group_name, permissions=validated_permissions):
+            raise AclManagementError("ACL write outcome uncertain. Verify before retry")
 
     if audit is not None:
         audit.acl_update_executed(

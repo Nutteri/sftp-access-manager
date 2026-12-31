@@ -93,6 +93,9 @@ export function friendlyError(error: Error): string {
     if (error.status === 401) {
       return "Authentication is required.";
     }
+    if (error.status === 403 && error.detail === "Reconciliation ownership required") {
+      return "You are not authorized to reconcile all selected accounts and connected resources. Review your selection or contact a root administrator.";
+    }
     if (error.status === 403) {
       return "You are not authorized to view this data for this root.";
     }

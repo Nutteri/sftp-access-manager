@@ -43,7 +43,7 @@ export function Submit({draft, plan, busy, setBusy, done}: Props): ReactElement 
     </>}
     <label className="confirm-request"><input type="checkbox" required/>
       <span>{plan.create_target ? "I have reviewed this access request" :
-        "I have reviewed inherited access and the impact on everyone sharing this account"} *</span>
+        "I have reviewed inherited access for this dedicated account"} *</span>
     </label>
     {error && <p role="alert">{error}</p>}
     <button className="primary-button" type="button" disabled={busy}

@@ -1,4 +1,4 @@
--- Apply once as database administrator in a transaction after migration 0022.
+-- Apply once as database administrator in a transaction after migration 0026.
 -- Existing role names abort setup. Set login passwords separately via secure prompts.
 CREATE ROLE sftpm_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
 CREATE ROLE sftpm_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
@@ -15,6 +15,7 @@ GRANT SELECT, INSERT, UPDATE ON sftp_access_manager.resource_responsibilities TO
 GRANT SELECT, INSERT ON sftp_access_manager.ownership_teams TO sftpm_api;
 GRANT SELECT, INSERT, DELETE ON sftp_access_manager.ownership_members TO sftpm_api;
 GRANT SELECT, INSERT ON sftp_access_manager.key_reservations TO sftpm_api;
+GRANT SELECT, INSERT, UPDATE ON sftp_access_manager.login_denials TO sftpm_api;
 GRANT SELECT, INSERT ON sftp_access_manager.audit_events TO sftpm_api;
 GRANT SELECT, INSERT, UPDATE ON sftp_access_manager.access_requests,
     sftp_access_manager.onboarding_defaults TO sftpm_api;

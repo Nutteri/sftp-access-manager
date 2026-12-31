@@ -65,7 +65,7 @@ def test_defaults_and_reference_isolation(factory: sessionmaker[Session]) -> Non
     assert client.post(BASE, json=request).status_code == 201
 
 
-def test_reuse_and_shared_impact(factory: sessionmaker[Session]) -> None:
+def test_dedicated_target_reuse(factory: sessionmaker[Session]) -> None:
     _, client, _, roots = setup_admin(factory)
     person = client.post(PEOPLE, json={"username": "bob", "password": TEMP}).json()
     assert person["enrollment_policy"] == "automatic"
@@ -82,11 +82,13 @@ def test_reuse_and_shared_impact(factory: sessionmaker[Session]) -> None:
         {"folder_id": folder, "role_id": role, "permission": "read"}]})
     assert client.post(bad + "/preview", json={"version": 1}).status_code == 409
     assert client.post("/users/" + target + "/roles/" + role, json={}).is_success
-    assert client.post(PEOPLE + "/" + person["id"] + "/entitlements", json={"target_id": target}).is_success
     shared = draft(client, dict(intent, target_id=target))
     result = client.post(shared + "/preview", json={"version": 1}).json()
-    assert result["existing_end_users"] == 1 and result["inherited"] == {"/data/invoices": "write"}
+    assert result["existing_end_users"] == 0 and result["inherited"] == {"/data/invoices": "write"}
     assert result["warnings"] and result["access"][0]["operation"] == "inherited"
+    assert client.post(PEOPLE + "/" + person["id"] + "/entitlements", json={"target_id": target}).is_success
+    assert client.post(shared + "/preview", json={"version": 1}).status_code == 409
+    assert not client.get(BASE + "/options").json()["targets"]
     client.headers["X-SFTP-Root"] = roots[1]
     foreign = draft(client, dict(intent, target_id=target))
     assert client.post(foreign + "/preview", json={"version": 1}).status_code == 409

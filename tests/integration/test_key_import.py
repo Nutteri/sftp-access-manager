@@ -11,18 +11,28 @@ from tests.integration.test_portal import ISSUE, ME, ROOT, apply, apply_reviewed
 from tests.integration.test_operational_workflow import StatefulOperationalExecutor
 from tests.unit.test_admin_management_api import factory
 from tests.unit.test_people import PEOPLE
+from fastapi.testclient import TestClient
+from validation.enrollment_signature import signed
 
 
-def public() -> str:
-    return Ed25519PrivateKey.generate().public_key().public_bytes(
+def public(private: Ed25519PrivateKey | None = None) -> str:
+    return (private or Ed25519PrivateKey.generate()).public_key().public_bytes(
         serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+
+
+def prove(client: TestClient, path: str, private: Ed25519PrivateKey) -> dict[str, str]:
+    key = public(private)
+    preview = client.post(path+"/validate", json={"public_key": key})
+    assert preview.status_code == 200
+    return dict(public_key=key, **signed(private, preview.json()["challenge"]))
 
 
 @pytest.mark.parametrize("policy", ["automatic", "manual"])
 def test_import(factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, policy: str) -> None:
     admin, client, path, settings, person = setup(factory, policy)
     admin.app.state.settings = settings
-    key = public()
+    private = Ed25519PrivateKey.generate()
+    key = public(private)
     payload = {"public_key": key + " stripped-comment"}
     assert client.post(path+"/import", json=ISSUE | payload).status_code == 409
     update = dict(enrollment_policy=policy, provisioning_policy="import", policy_revision=1, reason="External custody")
@@ -39,7 +49,11 @@ def test_import(factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch,
     settings.portal_wrapping_key = None
     preview = client.post(path+"/validate", json=payload)
     assert preview.status_code == 200, preview.text
-    result = client.post(path+"/import", json=ISSUE | payload)
+    proof = signed(private, preview.json()["challenge"])
+    assert client.post(path+"/import", json=ISSUE | payload).status_code == 409
+    assert client.post(path+"/import", json=ISSUE | payload | signed(
+        Ed25519PrivateKey.generate(), proof["challenge"])).status_code == 409
+    result = client.post(path+"/import", json=ISSUE | payload | proof)
     assert result.status_code == 201, result.text
     item = result.json()
     assert item["origin"] == "imported" and "confirmation" not in item
@@ -84,11 +98,13 @@ def test_import(factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch,
     assert client.get(ME).json()["targets"][0]["status"] == "imported"
     assert admin.get("/access-overview").json()["people"][0]["accounts"][0]["credential"]["status"] == "imported"
     assert client.post(f"{path}/{identifier}/download", json=ISSUE).status_code == 409
-    duplicate = client.post(path+"/import", json=ISSUE | dict(previous=identifier, public_key=key+" other"))
+    assert client.post(path+"/import", json=ISSUE | payload | proof | dict(previous=identifier)).status_code == 409
+    duplicate = client.post(path+"/import", json=ISSUE | prove(client, path, private)
+                            | dict(previous=identifier, public_key=key+" other"))
     assert duplicate.status_code == 409 and key not in duplicate.text and person not in duplicate.text
     assert client.get(ME).json()["targets"][0]["status"] == "imported"
     assert client.post(f"{path}/{identifier}/revoke", json={"confirm":"alice"}).status_code == 200
-    assert client.post(path+"/validate", json=payload).status_code == 409
+    assert client.post(path+"/validate", json=payload).status_code == 200
     with factory() as db:
         removal = db.get(PortalCredential, identifier).removal_job_id
         issued = db.scalars(select(AuditEvent).where(AuditEvent.action == "portal_imported")).one()
@@ -113,11 +129,19 @@ def test_choice_rotation(factory: sessionmaker[Session]) -> None:
     key_id = client.post(path, json=ISSUE).json()["key_id"]
     with factory() as db:
         value = db.get(PortalCredential, key_id).key.public_key
-    assert client.post(path+"/validate", json={"public_key":value}).status_code == 409
-    rotated = client.post(path+"/import", json=ISSUE | dict(public_key=public(), previous=key_id))
+    assert client.post(path+"/validate", json={"public_key":value}).status_code == 200
+    proof = prove(client, path, Ed25519PrivateKey.generate())
+    assert client.post(path+"/import", json=ISSUE | proof | dict(previous=key_id)).status_code == 409
+    with factory.begin() as db:
+        from sftp_access_manager.identity.auth import now
+        from sftp_access_manager.database.models import JobAction
+        action = db.scalars(select(JobAction).where(
+            JobAction.job_id == db.get(PortalCredential, key_id).job_id)).one()
+        action.apply_status, action.applied_at = "applied", now()
+    rotated = client.post(path+"/import", json=ISSUE | proof | dict(previous=key_id))
     assert rotated.status_code == 201, rotated.text
-    assert client.post(path, json=ISSUE | dict(previous=rotated.json()["key_id"])).is_success
-    assert client.post(path+"/validate", json={"public_key":value}).status_code == 409
+    assert client.post(path, json=ISSUE | dict(previous=rotated.json()["key_id"])).status_code == 409
+    assert client.post(path+"/validate", json={"public_key":value}).status_code == 200
 
 
 def test_duplicate_in_other_root(factory: sessionmaker[Session]) -> None:
@@ -127,7 +151,8 @@ def test_duplicate_in_other_root(factory: sessionmaker[Session]) -> None:
     from sftp_access_manager.config.settings import Settings
 
     _, admin, _, roots = setup_admin(factory)
-    key = public()
+    private = Ed25519PrivateKey.generate()
+    key = public(private)
     for i, root in enumerate(roots):
         admin.headers["X-SFTP-Root"] = root
         name = f"person{i}"
@@ -136,8 +161,9 @@ def test_duplicate_in_other_root(factory: sessionmaker[Session]) -> None:
         target = admin.post("/users", json=dict(username=f"target{i}")).json()["id"]
         grant = admin.post(f"{PEOPLE}/{person['id']}/entitlements", json=dict(target_id=target)).json()["id"]
         client = portal(factory, Settings(portal_host="sftp.example.test"), name)
-        response = client.post(f"/api/portal/targets/{grant}/keys/import",
-                               json=ISSUE | dict(public_key=key + f" workstation{i}"))
+        path = f"/api/portal/targets/{grant}/keys"
+        response = client.post(path+"/import", json=ISSUE | prove(client, path, private)
+                               | dict(public_key=key + f" workstation{i}"))
         assert response.status_code == (409 if i else 201), response.text
         if i:
             assert "person0" not in response.text and "target0" not in response.text
@@ -155,7 +181,7 @@ def test_method_change_closes_pending_enrollment(factory: sessionmaker[Session],
     if method == "import":
         assert admin.post(endpoint, json=dict(change, provisioning_policy="import", policy_revision=1)).is_success
     response = (client.post(path, json=ISSUE) if method == "generate" else
-                client.post(path + "/import", json=ISSUE | {"public_key": public()}))
+                client.post(path + "/import", json=ISSUE | prove(client, path, Ed25519PrivateKey.generate())))
     key = response.json()["key_id"]
     result = admin.post(endpoint, json=dict(change, provisioning_policy="import" if method == "generate" else "generate",
                                              policy_revision=1 if method == "generate" else 2))
@@ -234,7 +260,7 @@ def test_import_expires_and_cannot_be_reused(factory: sessionmaker[Session]) -> 
     admin, client, path, _, person = setup(factory, "automatic")
     assert admin.post(f"{PEOPLE}/{person}/enrollment-policy", json=dict(
         enrollment_policy="automatic", provisioning_policy="import", policy_revision=1, reason="External")).is_success
-    payload = ISSUE | {"public_key":public()}
+    payload = ISSUE | prove(client, path, Ed25519PrivateKey.generate())
     current = client.post(path+"/import", json=payload).json()["key_id"]
     with factory.begin() as db:
         bind_worker(db, ROOT)

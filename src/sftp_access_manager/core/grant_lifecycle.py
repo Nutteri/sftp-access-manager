@@ -11,6 +11,7 @@ from sftp_access_manager.audit.event_store import AuditEventStore
 from sftp_access_manager.audit.logger import AuditLogger
 from sftp_access_manager.core.application_services import ReadOnlyManagementError, ReadOnlyManagementService
 from sftp_access_manager.core.apply import ApplyService
+from sftp_access_manager.core import grant_cutoff
 from sftp_access_manager.core.effective_access import PERMISSION_RANK, canonical_permission, highest_permission
 from sftp_access_manager.core.models import ActionPlan
 from sftp_access_manager.database.models import Folder, Job, PermissionGrant, Role
@@ -45,6 +46,7 @@ class GrantImpact:
     members: tuple[MemberChange, ...]
     plan: ActionPlan | None
     token: str
+    targets: tuple[dict[str, object], ...] = ()
 
 
 def preview_grant(
@@ -68,6 +70,11 @@ def preview_grant(
     repo = PermissionGrantRepository(session)
     active = repo.list_for_folder(folder.id)
     previous = [(g.role_id, g.permission.value) for g in active]
+    # Due rows have already disappeared from access_enabled. Reconstruct the
+    # last enabled policy across the entire selected batch before removing it.
+    if operation == "disable":
+        previous.extend((g.role_id, g.permission.value) for g in folder.permission_grants
+                        if g.enabled and g not in active and (g.id == grant.id or g.id in excluded))
     projected = [
         (g.role_id, g.permission.value) for g in active
         if g.id != grant.id and g.id not in excluded
@@ -87,9 +94,9 @@ def preview_grant(
         assigned = {r.id: r.name for r in user.roles}
         enabled = user.access_enabled
         identities.append((user.id, enabled, sorted(assigned)))
-        ids = set(assigned) if enabled else set()
+        ids = set(assigned)
         old, new = level(previous, ids), level(projected, ids)
-        if not enabled:
+        if not enabled and (not old or not session.info.get("root_id")):
             label = "inactive"
         elif old == new:
             label = "retained" if new else "unchanged"
@@ -110,16 +117,21 @@ def preview_grant(
         observed = sorted((e.default, e.permissions) for e in entries
                           if e.entry_type == "group" and e.qualifier == role.linux_group)
         plan = inventory.project_grant(role, folder, entries, after)
+    from sftp_access_manager.core.directory_review import confined_execution, observation
+    if confined_execution() and observation(session.info["root_path"], folder) != "verified":
+        plan = None
     if operation == "delete" and (plan is None or plan.actions):
         raise GrantConflict("Complete disable reconciliation before deleting the grant")
-    snapshot = [
+    targets = grant_cutoff.identities(inventory, grant_cutoff.reductions(role, previous, projected)) if (
+        session.info.get("root_id") and operation in ("disable", "update")) else []
+    snapshot = [targets,
         actor, operation, permission, grant.id, grant.updated_at.isoformat(), grant.enabled,
         grant.permission.value, role.id, role.name, role.linux_group, folder.id, folder.path,
         sorted((g.id, g.role_id, g.permission.value, str(g.expiry_utc)) for g in active),
-        identities, [asdict(m) for m in members], observed,
+        identities, [asdict(m) for m in members], observed, folder.directory_identity, folder.directory_uncertain,
     ]
     token = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
-    return GrantImpact(before, after, tuple(members), plan, token)
+    return GrantImpact(before, after, tuple(members), plan, token, tuple(targets))
 
 
 def change_grant(
@@ -130,6 +142,9 @@ def change_grant(
 ) -> Job:
     """Caller holds role and folder locks and commits the change, review actions and audit together."""
     repo = PermissionGrantRepository(session)
+    prior = grant_cutoff.outstanding(session, role, folder) if session.info.get("root_id") else None
+    if prior and operation != "reconcile":
+        raise GrantConflict("Complete outstanding session termination and verification first")
     before = effective_permission(repo, role, folder)
     metadata: dict[str, object] = {
         "workflow": "grant_lifecycle", "managed_root": inventory.managed_root,
@@ -183,15 +198,44 @@ def change_grant(
             plan = inventory.grant_plan(role, folder)
         except ReadOnlyManagementError:
             plan = None
+    targets = list(review.targets) if review else []
+    if operation == "reconcile" and session.info.get("root_id") and plan:
+        targets = grant_cutoff.drift_targets(session, inventory, role, folder, plan)
+    if session.info.get("root_id") and operation in ("disable", "bulk_disable", "update", "expire", "reconcile"):
+        metadata["cutoff_snapshot"] = grant_cutoff.policy(session, role, folder)
+    if prior:
+        original = grant_cutoff.replacement_targets(session, inventory, prior, role, folder)
+        targets = list({t["user_id"]: t for t in original + targets}.values())
+        metadata["replaces"] = prior.id
+        if prior.payload.get("batch_id"):
+            metadata["batch_id"] = prior.payload["batch_id"]
+    if targets:
+        if plan is None:
+            raise GrantConflict("Verify directory identity and ACL inventory before withdrawal")
+        plan = grant_cutoff.attach(session, role, folder, plan, targets, metadata)
     if operation == "expire" and session.info.get("enforce_expiry"):
         if plan is None:
             raise GrantConflict("Expiry inventory unavailable. Retry the phase on the next timer.")
-        metadata["expiry_policy"] = "remove-v1"
+        if metadata["effective_permission"] is None:
+            metadata["expiry_policy"] = "remove-v1"
     if operation == "delete" and grant is not None:
         if plan is None or plan.actions:
             raise GrantConflict("Verify and complete disable reconciliation before deleting the grant")
         repo.delete(grant)
     job = JobService(session, managed_root=root).create_job(JobType.RECONCILE, payload=metadata, actor=actor, dry_run=False)
+    if prior:
+        if prior.payload.get("workflow") == "finding_repair":
+            from sftp_access_manager.database.models import Finding
+            finding = session.get(Finding, prior.payload["finding_id"], with_for_update=True)
+            if not finding or finding.root_id != prior.root_id or finding.state != "executing":
+                raise GrantConflict("Review current finding state")
+            finding.state = "open"
+        prior.status = "retired"
+        prior.result = {**prior.result, "replacement_job": job.id}
+        for item in JobActionRepository(session).list_for_job(prior.id):
+            if item.apply_status != "applied":
+                item.lifecycle_closed = True
+                item.apply_status = "retired"
     jobs = JobRepository(session)
     audit = AuditLogger(AuditEventStore(AuditEventRepository(session)))
     if plan is None:

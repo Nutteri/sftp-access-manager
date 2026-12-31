@@ -63,7 +63,7 @@ def resource_health(db: Session, service: ReadOnlyManagementService, refresh: bo
                                 (user.enabled or user.suspended)))
         add("account", user.id, "Roles", "group", assigned, version)
         expected = attempt(lambda: tuple(sorted(
-            fingerprint(k.public_key) for k in user.inbound_authorized_keys if k.authorized)))
+            fingerprint(k.public_key) for k in user.inbound_authorized_keys if k.entitlement_id and k.authorized)))
         if expected is None:
             add("account", user.id, "Authorized keys", "unsupported", ("Invalid key policy",), version)
             observations.values.pop((user.id, "Authorized keys"), None)
@@ -81,6 +81,11 @@ def resource_health(db: Session, service: ReadOnlyManagementService, refresh: bo
     for folder in folders:
         version = folder.updated_at.isoformat()
         add("folder", folder.id, "Directory", "stat", ("directory",), version)
+        from sftp_access_manager.core.directory_review import confined_execution, observation
+        if confined_execution() and folder.path.startswith(db.info["root_path"] + "/data/"):
+            add("folder", folder.id, "Directory identity", "stat", ("verified",), version)
+            if refresh:
+                observations.values[folder.id, "Directory identity"] = (observation(db.info["root_path"], folder),)
         if folder.sftp_root_users:
             add("folder", folder.id, "Jail metadata", "stat", (folder.owner, folder.group, oct(folder.mode)), version)
         if service.expected_selinux_context:
@@ -115,6 +120,34 @@ def resource_health(db: Session, service: ReadOnlyManagementService, refresh: bo
                 k for k in observations.values[account_key] if k in known)
         elif account_key in observations.partial:
             observations.partial.add((grant.principal_id, prop))
+
+    from sftp_access_manager.database.models import Job
+    for job in db.scalars(select(Job).where(Job.root_id == root, Job.payload["cutoff_policy"].as_string().is_not(None))):
+        if job.status in ("cancelled", "rejected"):
+            continue
+        folder_id = str(job.payload["folder_id"])
+        if ("folder", folder_id) not in names:
+            continue
+        prop = "Session cutoff " + job.id
+        current_job = job
+        visited: set[str] = set()
+        while current_job.status == "retired" and current_job.id not in visited:
+            visited.add(current_job.id)
+            successor = current_job.result.get("replacement_job")
+            replacement = db.get(Job, successor) if successor else None
+            if not replacement or replacement.root_id != root or replacement.payload.get("replaces") != current_job.id:
+                break
+            current_job = replacement
+        if current_job.status == "succeeded":
+            state = "verified"
+        elif job.status in ("failed", "retired"):
+            state = "failed"
+        elif (started.replace(tzinfo=None) - job.created_at.replace(tzinfo=None)).total_seconds() >= 600:
+            state = "overdue"
+        else:
+            continue
+        add("folder", folder_id, prop, "withdrawal job", ("verified",), job.id)
+        observations.values[folder_id, prop] = (state,)
 
     current: dict[str, object] = {}
     rows = []

@@ -1,8 +1,8 @@
-# Third-party notices for SFTP Access Manager 0.2.0rc11
+# Third-party notices for SFTP Access Manager 0.2.0rc12
 
 This project uses independent open-source components. Their authors retain their rights. The Apache license for the original application does not replace the terms below. The OSS acknowledgements in the notices archive list the component versions. The accompanying notices archive contains the license texts, copyright notices and disclaimers. The source archive contains library sources and build material. Keep both with the application distribution.
 
-Verify the signed checksum list. Obtain rc11-notices.zip and rc11-sources.zip alongside the matching binary. Redistributors must preserve access to the matching library sources at no additional charge.
+Verify the signed checksum list. Obtain rc12-notices.zip and rc12-sources.zip alongside the matching binary. Redistributors must preserve access to the matching library sources at no additional charge.
 
 ## Database client
 

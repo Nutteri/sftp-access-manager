@@ -218,6 +218,17 @@ def operations(db: Session, rows: list[Summary], checks: list[Comparison], work:
                                   desired="Expiry observed", observed="Unknown", service=cert.service))
         elif cert.expires_at <= at + timedelta(days=CERTIFICATE_DAYS):
             signals.append(deadline_signal(cert.service, cert.expires_at, at))
+    from sftp_access_manager.database.models import AdministratorRoot, PasswordCredential
+    from sftp_access_manager.identity.protection import restrictions
+    accounts = db.scalars(select(PasswordCredential).join(AdministratorRoot,
+        AdministratorRoot.principal_id == PasswordCredential.principal_id).where(
+            AdministratorRoot.root_id == db.info["root_id"]))
+    restricted = sum("account" in restrictions(c, at.replace(tzinfo=None)) for c in accounts)
+    if restricted:
+        signals.append(Signal(category="Enforcement", severity="high", owner="Superuser",
+            title="Administrator sign-in restricted", desired="Normal sign-in",
+            observed=f"{restricted} affected in this root",
+            impact="Contact the superuser to review sign-in restrictions. Existing sessions remain valid."))
     order = ("Drift", "Enforcement", "Deadlines", "Coverage", "Decisions")
     signals.sort(key=lambda i: (RANK[i.severity], order.index(i.category), i.deadline or i.since or at,
                                 i.title, i.finding or i.job or i.person or ""))

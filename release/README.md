@@ -1,12 +1,12 @@
-# Verify 0.2.0rc11
+# Verify 0.2.0rc12
 
 The application, installer and guides have separate publisher signatures. The outer ZIPs group files for transport. Each signature covers the exact SHA256SUMS file inside its directory. The checksums cover the payloads. Treat any additional file as untrusted.
 
 | Download | Directory | Namespace |
 | --- | --- | --- |
-| sftp-access-manager-0.2.0rc11-application.zip | application | sftp-manager-application-v1 |
-| sftp-access-manager-0.2.0rc11-installer.zip | installer | sftp-manager-installer-v1 |
-| sftp-access-manager-0.2.0rc11-guides.zip | guides | sftp-manager-guides-v1 |
+| sftp-access-manager-0.2.0rc12-application.zip | application | sftp-manager-application-v1 |
+| sftp-access-manager-0.2.0rc12-installer.zip | installer | sftp-manager-installer-v1 |
+| sftp-access-manager-0.2.0rc12-guides.zip | guides | sftp-manager-guides-v1 |
 
 ## Establish trust
 
@@ -24,7 +24,7 @@ awk '{print $3, $4}' allowed_signers | ssh-keygen -lf -
 set -eu
 for group in application installer guides
 do
-  python3 -m zipfile -e "sftp-access-manager-0.2.0rc11-$group.zip" .
+  python3 -m zipfile -e "sftp-access-manager-0.2.0rc12-$group.zip" .
   (
     cd "$group"
     ssh-keygen -Y verify -f ../allowed_signers -I release \

@@ -10,8 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sftp_access_manager.api.dependencies import get_current_principal, request_session, superuser
-from sftp_access_manager.api.identity import Input, NewPassword, target
-from sftp_access_manager.database.models import EndUserRoot, Entitlement, Principal
+from sftp_access_manager.api.identity import Input, NewPassword, target, ResetRestrictions, unlock
+from sftp_access_manager.database.models import EndUserRoot, Entitlement, Principal, PasswordCredential
+from sftp_access_manager.identity.protection import restrictions
 from sftp_access_manager.identity import enrollment, entitlements, lifecycle
 from sftp_access_manager.identity.auth import audit, now, set_password
 from sftp_access_manager.identity.lifecycle import Transition
@@ -59,6 +60,8 @@ class EnrollmentChange(Input):
 
 
 class PersonInfo(BaseModel):
+    restrictions: dict[str, str] = {}
+    last_login: str | None = None
     provisioning_policy: Provisioning
     policy_revision: int
     display_name: str | None
@@ -89,7 +92,9 @@ def person_info(db: Session, person: Principal) -> PersonInfo:
     membership = db.get(EndUserRoot, person.id)
     if not membership or membership.root_id != db.info["root_id"]:
         raise HTTPException(404, "End user unavailable")
-    return PersonInfo(provisioning_policy=membership.provisioning_policy, policy_revision=membership.policy_revision, display_name=person.display_name, enrollment_policy=membership.enrollment_policy, id=person.id, username=person.username, is_active=person.is_active,
+    return PersonInfo(restrictions=restrictions(db.get(PasswordCredential, person.id), now()),
+                      last_login=person.last_login_at.isoformat() + "Z" if person.last_login_at else None,
+                      provisioning_policy=membership.provisioning_policy, policy_revision=membership.policy_revision, display_name=person.display_name, enrollment_policy=membership.enrollment_policy, id=person.id, username=person.username, is_active=person.is_active,
                       entitlements=[grant_info(g) for g in grants])
 
 
@@ -163,6 +168,12 @@ def register_people(app: FastAPI) -> None:
         person.display_name = value
         audit(db, actor, "end_user_profile_updated", person, fields=["display_name"])
         db.commit()
+
+    @app.post("/identity/end-users/{identifier}/reset-restrictions", status_code=204)
+    def unlock_person(identifier: str, payload: ResetRestrictions, actor: Principal = Depends(get_current_principal),
+                      db: Session = request_session) -> None:
+        require_permission_scope(db, actor, HUMAN_RESET_PASSWORD, db.info["root_path"])
+        unlock(db, actor, find_person(db, identifier), payload)
 
     @app.post("/identity/end-users/{identifier}/reset", status_code=204)
     def reset_person(identifier: str, payload: NewPassword, actor: Principal = Depends(get_current_principal),

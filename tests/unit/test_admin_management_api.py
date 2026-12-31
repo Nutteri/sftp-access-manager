@@ -146,7 +146,10 @@ def test_csrf_logout_expiry_and_throttling(factory: sessionmaker[Session]) -> No
         response = client.post("/auth/login", json=dict(username="bootstrap", password=password, plane="management"))
         assert response.status_code == 401
     with factory() as db:
-        assert db.scalar(select(PasswordCredential)).locked_until > now()
+        from sftp_access_manager.identity.protection import restrictions
+        credential = db.scalar(select(PasswordCredential))
+        assert credential.locked_until is None
+        assert "source" in restrictions(credential, now())
         assert db.scalar(select(AuditEvent).filter_by(result="denied"))
 
 

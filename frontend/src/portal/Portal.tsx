@@ -188,7 +188,7 @@ function Target({client, target: t, data, refresh}: {
       }}/>}
     {mode && mode!=="import" && <form onSubmit={submit}>
       {(mode === "revoke" || (mode === "issue" && t.key_id)) &&
-        <p>The key may still work until removal is enforced. Enforcement disconnects all active transfers for {t.username}, including other users sharing the account. Other valid keys can reconnect. For urgent cutoff, contact your administrator immediately.</p>}
+        <p>The key may still work until removal is enforced. Enforcement disconnects all active transfers for {t.username}. Other valid keys can reconnect. For urgent cutoff, contact your administrator immediately.</p>}
       {mode === "issue" && <>
         <p>Use your sign-in password to confirm your identity for five minutes. Your new RSA key lasts up to {data.key_days} days, limited by your access expiry. This file works without a passphrase. Store it where only your transfer account can read it.</p>
         {t.key_id && <p>Rotation immediately cancels any unclaimed download and queues removal of the previous public key. Access may be interrupted.</p>}

@@ -174,7 +174,7 @@ class WorkerApplyService:
         attempted = {r.job_action_id for r in per_action_results if r.status in ("applied", "failed")}
         if attempted:
             job = self.session.get(Job, job_id)
-            if job:
+            if job and not job.payload.get("cutoff_policy"):
                 verify_reconciled_access(
                     self.session, self.apply.executor, self.apply.managed_roots, job,
                     [a for a in job_actions if a.id in attempted], actor,
@@ -196,7 +196,10 @@ class WorkerApplyService:
         if not actions:
             return
         statuses = {action.id: action.apply_status for action in actions}
-        if all(value == "applied" for value in statuses.values()):
+        if self.session.info.get("protected_execution"):
+            from sftp_access_manager.database.execution import summarize
+            summarize(self.session, job)
+        elif all(value == "applied" for value in statuses.values()):
             job.status = "succeeded"
             job.error = None
         elif any(value in {"failed", "refused"} for value in statuses.values()):
@@ -205,7 +208,8 @@ class WorkerApplyService:
         else:
             job.status = "pending"
             job.error = None
-        job.result = {**job.result, "action_statuses": statuses}
+        if not self.session.info.get("protected_execution"):
+            job.result = {**job.result, "action_statuses": statuses}
         self.audit.log(
             actor=actor, action="grant_reconciliation", target_type="job", target_id=job_id,
             result=job.status, metadata={"grant_id": job.payload.get("grant_id"), "action_statuses": statuses,

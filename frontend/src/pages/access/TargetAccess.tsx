@@ -39,7 +39,7 @@ export function TargetAccess({account}: {account:Account}): ReactElement {
       <span className={"status-pill "+(active ? "ok" : account.access === "provisioning" ? "" : "error")}>
         {accessLabels[account.access] ?? account.access}
       </span>
-      {account.other_assignments > 0 && <span className="shared-account">Shared · {account.other_assignments} other {account.other_assignments === 1 ? "assignment" : "assignments"}</span>}
+      {account.other_assignments > 0 && <span className="shared-account">Assignment conflict · {account.other_assignments} other {account.other_assignments === 1 ? "assignment" : "assignments"}</span>}
     </div>
     {account.target_id&&<Link to={"/users/"+account.target_id+"?section=Health"}>Observed State →</Link>}
     {account.target_status !== "active" && <p>Target account · {account.target_status}</p>}

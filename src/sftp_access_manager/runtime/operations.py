@@ -10,7 +10,7 @@ from sftp_access_manager.database.models.ssh_key import PortalCredential
 from sftp_access_manager.runtime.release_evidence import phase_healthy
 from sftp_access_manager.runtime.scheduler import scheduled_phases
 
-REMOVALS = ("remove_authorized_key", "remove_acl", "remove_default_acl", "remove_user_from_group", "disable_user")
+REMOVALS = ("terminate_sftp_sessions", "verify_grant_access", "remove_authorized_key", "remove_acl", "remove_default_acl", "remove_user_from_group", "disable_user")
 
 
 def utc(value: datetime) -> datetime:
@@ -36,7 +36,7 @@ def observe(db: Session, now: datetime, poll_seconds: int) -> RootStatus:
     now = utc(now)
     row = db.execute(select(WorkerSlot.heartbeat_at, WorkerSlot.state).where(WorkerSlot.root_id == root)).one_or_none()
     age = (now - utc(row.heartbeat_at)).total_seconds() if row else None
-    worker_ok = bool(row and row.state in {"idle", "claimed", "host_pending", "applied", "withdrawn"}
+    worker_ok = bool(row and row.state in {"idle", "claimed", "host_pending", "host_started", "applied", "withdrawn"}
                      and age is not None and 0 <= age <= max(60, poll_seconds * 3))
     phases = {p: phase_healthy(db, p, now, signoff=False) for p in scheduled_phases(True)}
     outstanding: list[tuple[datetime, int]] = []

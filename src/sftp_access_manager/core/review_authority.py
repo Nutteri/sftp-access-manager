@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 from sftp_access_manager.database.models import AdministratorRoot, AuditEvent, Job, JobAction, Principal
 from sftp_access_manager.database.models.ownership import Member, Team
 from sftp_access_manager.database.repositories import AdministrativeRoleAssignmentRepository
+from sftp_access_manager.identity.ownership import OwnershipDenied
+from sftp_access_manager.identity.reconciliation import WORKFLOWS, require_job_accounts
 from sftp_access_manager.rbac.authorization import AuthorizationService
 from sftp_access_manager.rbac.permissions import JOB_APPROVE, JOB_REAPPROVE, ROOT_CONFIGURE
 
@@ -61,6 +63,7 @@ def plan_digest(db: Session, job: Job) -> str:
 
 def capture(db: Session, actor: Principal) -> None:
     """Snapshot after the final flush, including resources created by onboarding."""
+    db.info["review_actor"] = actor
     jobs: list[Job] = []
 
     @event.listens_for(db, "before_flush")
@@ -79,6 +82,7 @@ def capture(db: Session, actor: Principal) -> None:
 
 
 def stamp_submission(db: Session, job: Job, actor: Principal) -> None:
+    require_job_accounts(db, actor, job)
     job.result = {**job.result, "submission": {"principal_id": actor.id,
                   "authority": authority(db, actor.id), "plan": plan_digest(db, job)}}
     job.payload = {**job.payload, "submission_digest": digest(job.result["submission"])}
@@ -102,6 +106,20 @@ def validate_submission(db: Session, job: Job, reviewer_id: str) -> str:
             or (requester is not None and submission.get("authority") != authority(db, requester))
             or (requester is None and submission.get("source") not in {"portal", "scheduler"})):
         raise ReviewDenied("Submission or authority changed. Regenerate this plan")
+    if job.payload.get("cutoff_policy"):
+        from sftp_access_manager.core.grant_cutoff import check_impact
+        try:
+            check_impact(db, job, requester)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ReviewDenied("Withdrawal impact changed. Review current access") from exc
+    if job.payload.get("workflow") in WORKFLOWS:
+        actor = db.get(Principal, requester) if isinstance(requester, str) else None
+        if not actor:
+            raise ReviewDenied("Missing reconciliation requester")
+        try:
+            require_job_accounts(db, actor, job)
+        except OwnershipDenied as exc:
+            raise ReviewDenied("Reconciliation authority changed. Regenerate this plan") from exc
     return str(submission["plan"])
 
 

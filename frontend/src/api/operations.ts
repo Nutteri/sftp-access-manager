@@ -243,11 +243,12 @@ export function approveJobAction(
   client: ApiClient,
   jobId: string,
   actionId: string,
-  reason: string
+  reason: string,
+  cutoffDigest?: string
 ): Promise<JobActionApprovalResponse> {
   return client.request<JobActionApprovalResponse>(
     `/jobs/${encodeURIComponent(jobId)}/actions/${encodeURIComponent(actionId)}/approve`,
-    { method: "POST", body: { reason } satisfies JobActionApprovalRequest }
+    { method: "POST", body: { reason, ...(cutoffDigest ? {cutoff_digest: cutoffDigest} : {}) } satisfies JobActionApprovalRequest }
   );
 }
 

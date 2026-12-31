@@ -390,27 +390,10 @@ def test_real_executor_can_allow_usermod_for_membership_feature(monkeypatch: pyt
     assert result.dry_run is False
 
 
-def test_real_executor_can_allow_setfacl_for_acl_feature(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_run(
-        args: list[str],
-        *,
-        capture_output: bool,
-        text: bool,
-        timeout: float,
-        shell: bool,
-        check: bool,
-    ) -> subprocess.CompletedProcess[str]:
-        assert args == ["setfacl", "-m", "g:sftp_customer_a_upload:rwx", "/tmp/sftp-manager-test"]
-        assert shell is False
-        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(executor.subprocess, "run", fake_run)
-    real_executor = RealCommandExecutor(enable_real_execution=True, allowed_commands=ACL_COMMAND_ALLOWLIST)
-
-    result = real_executor.run(["setfacl", "-m", "g:sftp_customer_a_upload:rwx", "/tmp/sftp-manager-test"])
-
-    assert result.exit_code == 0
-    assert result.dry_run is False
+def test_allowlisting_setfacl_alone_never_authorizes_a_path_write() -> None:
+    real = RealCommandExecutor(enable_real_execution=True, allowed_commands=ACL_COMMAND_ALLOWLIST)
+    with pytest.raises(CommandNotAllowedError, match="reviewed directory"):
+        real.run(["setfacl", "-m", "g:sftp_customer_a_upload:rwx", "/tmp/sftp-manager-test"])
 
 
 def test_real_executor_default_allowlist_rejects_useradd() -> None:
